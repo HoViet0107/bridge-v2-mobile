@@ -7,6 +7,8 @@ on:
       - main
       - master
     paths:
+      - "BridgeMobile/**"
+      - "project.yml"
       - "v2-mobile-ios/**"
       - ".future/codex-agy-bridge/v2-mobile-ios/**"
       - ".github/workflows/build-bridge-mobile-ios.yml"
