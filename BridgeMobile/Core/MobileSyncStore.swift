@@ -228,7 +228,18 @@ final class MobileSyncStore: ObservableObject {
         }
 
         // 2. Persist paired session to Keychain and verify OSStatus == errSecSuccess
-        let resolvedHost = (handshake.tailscale_ip?.isEmpty == false) ? handshake.tailscale_ip! : cleanHost
+        // Never overwrite a non-loopback cleanHost (e.g. 100.120.112.31) with a loopback fallback ("127.0.0.1")!
+        let serverTs = handshake.tailscale_ip?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let serverIsUsableRemote = !serverTs.isEmpty && serverTs != "127.0.0.1" && serverTs.lowercased() != "localhost"
+        let clientIsUsableRemote = !cleanHost.isEmpty && cleanHost != "127.0.0.1" && cleanHost.lowercased() != "localhost"
+        let resolvedHost: String
+        if clientIsUsableRemote {
+            resolvedHost = cleanHost
+        } else if serverIsUsableRemote {
+            resolvedHost = serverTs
+        } else {
+            resolvedHost = cleanHost
+        }
         let cfg = PairedEndpointConfig(
             host: resolvedHost,
             port: handshake.port ?? port,
