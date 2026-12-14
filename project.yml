@@ -39,7 +39,6 @@ targets:
         NSCameraUsageDescription: "Quét mã QR ghép đôi một lần với ứng dụng Bridge V2 trên máy tính Windows qua Tailscale."
         NSLocalNetworkUsageDescription: "Kết nối đồng bộ hai chiều bảo mật với máy chủ Bridge V2 trên PC của bạn qua mạng nội bộ Tailscale."
         NSAppTransportSecurity:
-          NSAllowsLocalNetworking: true
           NSAllowsArbitraryLoads: true
         CFBundleURLTypes:
           - CFBundleTypeRole: Editor

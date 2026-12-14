@@ -184,13 +184,25 @@ struct PairingScannerView: View {
         guard let parsed = PairingQRPayload.parse(from: raw) else { return }
         guard scannedNonce != parsed.nonce || pinInput != parsed.pin else { return }
         Haptics.notifySuccess()
-        hostInput = parsed.host
         portInput = String(parsed.port)
         pinInput = parsed.pin
         scannedNonce = parsed.nonce
+
+        let isLoopbackQR = (parsed.host == "127.0.0.1" || parsed.host.lowercased() == "localhost")
+        if !isLoopbackQR {
+            hostInput = parsed.host
+        } else if hostInput == "127.0.0.1" || hostInput.lowercased() == "localhost" {
+            hostInput = ""
+        }
+
+        let targetHost = hostInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !targetHost.isEmpty else {
+            store.lastErrorBanner = "Đã nhận mã PIN từ QR. Hãy nhập IP Tailscale của máy tính (100.x.y.z) rồi bấm Ghép đôi."
+            return
+        }
         Task {
             await store.pairWithPC(
-                host: parsed.host,
+                host: targetHost,
                 port: parsed.port,
                 pin: parsed.pin,
                 nonce: parsed.nonce
