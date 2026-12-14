@@ -47,6 +47,57 @@ struct PairedEndpointConfig: Codable, Equatable {
     }
 }
 
+/// Handshake-only pairing payload decoded independently from initial `state`
+/// so a `state` schema mismatch never discards a valid pairing token.
+struct PairHandshakeDto: Codable {
+    var ok: Bool
+    var error: String?
+    var message: String?
+    var token: String?
+    var device_id: String?
+    var pc_name: String?
+    var tailscale_ip: String?
+    var port: Int?
+    var ntfy_server: String?
+    var ntfy_topic: String?
+    var seq_id: UInt64?
+}
+
+/// Optional wrapper used to decode `state` separately after pairing token persistence.
+struct PairStateWrapperDto: Codable {
+    var state: MobileSyncStateDto?
+}
+
+/// Safe diagnostic formatter for `DecodingError` (emits codingPath + key/type only; never logs sensitive values).
+func describeDecodingError(_ error: Error) -> String {
+    guard let dec = error as? DecodingError else {
+        return "Lỗi giải mã dữ liệu (\(type(of: error)))."
+    }
+    func formatPath(_ path: [CodingKey]) -> String {
+        let joined = path.map { key -> String in
+            if let idx = key.intValue { return "[\(idx)]" }
+            return key.stringValue
+        }.joined(separator: ".")
+        return joined.isEmpty ? "<root>" : joined
+    }
+    switch dec {
+    case .keyNotFound(let key, let ctx):
+        let p = formatPath(ctx.codingPath + [key])
+        return "Thiếu khóa JSON '\(p)'."
+    case .typeMismatch(let expected, let ctx):
+        let p = formatPath(ctx.codingPath)
+        return "Sai kiểu dữ liệu tại '\(p)' (cần \(expected))."
+    case .valueNotFound(let expected, let ctx):
+        let p = formatPath(ctx.codingPath)
+        return "Giá trị null không hợp lệ tại '\(p)' (cần \(expected))."
+    case .dataCorrupted(let ctx):
+        let p = formatPath(ctx.codingPath)
+        return "JSON không hợp lệ tại '\(p)'."
+    @unknown default:
+        return "Lỗi giải mã JSON không xác định."
+    }
+}
+
 struct PairResponseDto: Codable {
     var ok: Bool
     var error: String?

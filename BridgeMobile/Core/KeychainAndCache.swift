@@ -5,8 +5,9 @@ enum KeychainHelper {
     private static let service = "com.bridgev2.mobile.tailscale-sync"
     private static let endpointAccount = "paired_endpoint_v1"
 
-    static func saveEndpoint(_ config: PairedEndpointConfig) {
-        guard let data = try? JSONEncoder().encode(config) else { return }
+    @discardableResult
+    static func saveEndpoint(_ config: PairedEndpointConfig) -> OSStatus {
+        guard let data = try? JSONEncoder().encode(config) else { return errSecParam }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -17,7 +18,7 @@ enum KeychainHelper {
         var addQuery = query
         addQuery[kSecValueData as String] = data
         addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(addQuery as CFDictionary, nil)
+        return SecItemAdd(addQuery as CFDictionary, nil)
     }
 
     static func loadEndpoint() -> PairedEndpointConfig? {

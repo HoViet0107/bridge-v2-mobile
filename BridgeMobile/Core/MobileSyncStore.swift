@@ -185,43 +185,86 @@ final class MobileSyncStore: ObservableObject {
         ]
         req.httpBody = try? JSONSerialization.data(withJSONObject: bodyObj)
 
+        let started = Date()
+        let data: Data
+        let resp: URLResponse
         do {
-            let started = Date()
-            let (data, resp) = try await urlSession.data(for: req)
-            let latency = max(1, Int(Date().timeIntervalSince(started) * 1000))
-            guard let http = resp as? HTTPURLResponse else {
-                showToast("Không nhận được phản hồi từ máy chủ PC.", tone: "red")
-                return
+            (data, resp) = try await urlSession.data(for: req)
+        } catch let urlErr as URLError {
+            if urlErr.code == .appTransportSecurityRequiresSecureConnection {
+                showToast("Lỗi ATS (HTTP bị chặn trên iOS): kiểm tra NSAppTransportSecurity trong Info.plist.", tone: "red")
+            } else {
+                showToast("Lỗi mạng/Tailscale tới \(cleanHost):\(port) (URLError \(urlErr.code.rawValue)). Kiểm tra Tailscale & listener trên PC.", tone: "red")
             }
-            let decoded = try JSONDecoder().decode(PairResponseDto.self, from: data)
-            guard http.statusCode == 200, decoded.ok, let token = decoded.token, !token.isEmpty else {
-                showToast(decoded.message ?? decoded.error ?? "Mã PIN hết hạn hoặc không đúng.", tone: "red")
-                return
-            }
-
-            let resolvedHost = (decoded.tailscale_ip?.isEmpty == false) ? decoded.tailscale_ip! : cleanHost
-            let cfg = PairedEndpointConfig(
-                host: resolvedHost,
-                port: decoded.port ?? port,
-                token: token,
-                deviceId: decoded.device_id ?? UUID().uuidString,
-                pcName: decoded.pc_name ?? "Windows PC",
-                ntfyServer: decoded.ntfy_server ?? "https://ntfy.sh",
-                ntfyTopic: decoded.ntfy_topic ?? ""
-            )
-            KeychainHelper.saveEndpoint(cfg)
-            self.endpoint = cfg
-            self.connectionBadge = .connected(latencyMs: latency)
-            if let initialState = decoded.state {
-                enqueueCoalescedState(initialState, seqId: decoded.seq_id ?? initialState.seq_id)
-            }
-            Haptics.notifySuccess()
-            showPairingSheet = false
-            showToast("Đã ghép đôi bảo mật với \(cfg.pcName) qua Tailscale!", tone: "green")
-            startWebSocketStream()
+            return
         } catch {
-            showToast("Không kết nối được PC (\(cleanHost):\(port)). Hãy kiểm tra Tailscale trên cả 2 máy.", tone: "red")
+            showToast("Không kết nối được PC (\(cleanHost):\(port)): \(error.localizedDescription)", tone: "red")
+            return
         }
+
+        let latency = max(1, Int(Date().timeIntervalSince(started) * 1000))
+        guard let http = resp as? HTTPURLResponse else {
+            showToast("Không nhận được phản hồi HTTP từ máy chủ PC.", tone: "red")
+            return
+        }
+
+        // 1. Decode pairing handshake ONLY (separated from `state` so state schema issues never lose a valid token)
+        let handshake: PairHandshakeDto
+        do {
+            handshake = try JSONDecoder().decode(PairHandshakeDto.self, from: data)
+        } catch {
+            if http.statusCode != 200 {
+                showToast("Ghép đôi thất bại (HTTP \(http.statusCode)). Kiểm tra mã PIN hoặc kết nối PC.", tone: "red")
+            } else {
+                showToast("Lỗi giải mã phản hồi ghép đôi: \(describeDecodingError(error))", tone: "red")
+            }
+            return
+        }
+
+        guard http.statusCode == 200, handshake.ok, let token = handshake.token, !token.isEmpty else {
+            let reason = handshake.message ?? handshake.error ?? "Mã PIN hết hạn hoặc không đúng."
+            showToast("HTTP \(http.statusCode): \(reason)", tone: "red")
+            return
+        }
+
+        // 2. Persist paired session to Keychain and verify OSStatus == errSecSuccess
+        let resolvedHost = (handshake.tailscale_ip?.isEmpty == false) ? handshake.tailscale_ip! : cleanHost
+        let cfg = PairedEndpointConfig(
+            host: resolvedHost,
+            port: handshake.port ?? port,
+            token: token,
+            deviceId: handshake.device_id ?? UUID().uuidString,
+            pcName: handshake.pc_name ?? "Windows PC",
+            ntfyServer: handshake.ntfy_server ?? "https://ntfy.sh",
+            ntfyTopic: handshake.ntfy_topic ?? ""
+        )
+        let kcStatus = KeychainHelper.saveEndpoint(cfg)
+        guard kcStatus == errSecSuccess else {
+            showToast("Lỗi lưu Keychain (OSStatus \(kcStatus)). Không thể lưu phiên ghép đôi.", tone: "red")
+            return
+        }
+
+        self.endpoint = cfg
+        self.connectionBadge = .connected(latencyMs: latency)
+        Haptics.notifySuccess()
+        showPairingSheet = false
+
+        // 3. Decode initial `state` separately; if it fails, report key/type and recover via `/api/v1/sync`
+        do {
+            let wrapped = try JSONDecoder().decode(PairStateWrapperDto.self, from: data)
+            if let initialState = wrapped.state {
+                enqueueCoalescedState(initialState, seqId: handshake.seq_id ?? initialState.seq_id)
+                showToast("Đã ghép đôi bảo mật với \(cfg.pcName) qua Tailscale!", tone: "green")
+            } else {
+                showToast("Đã ghép đôi với \(cfg.pcName). Đang đồng bộ trạng thái ban đầu...", tone: "blue")
+                await fetchDeltaCatchUp()
+            }
+        } catch {
+            showToast("Đã lưu phiên ghép đôi, nhưng lỗi giải mã state (\(describeDecodingError(error))). Đang đồng bộ lại qua /sync...", tone: "amber")
+            await fetchDeltaCatchUp()
+        }
+
+        startWebSocketStream()
     }
 
     func revokeAndUnpairDevice() {
@@ -306,6 +349,15 @@ final class MobileSyncStore: ObservableObject {
                 enqueueCoalescedState(newState, seqId: decoded.seq_id)
             } else if decoded.seq_id > lastSeqId {
                 lastSeqId = decoded.seq_id
+            }
+        } catch let decErr as DecodingError {
+            showToast("Lỗi giải mã /sync: \(describeDecodingError(decErr))", tone: "amber")
+        } catch let urlErr as URLError {
+            if case .unpaired = connectionBadge { return }
+            if urlErr.code == .appTransportSecurityRequiresSecureConnection {
+                connectionBadge = .reconnecting(reason: "Lỗi ATS (HTTP bị chặn)")
+            } else {
+                connectionBadge = .reconnecting(reason: "Đang nối lại Tailscale (URLError \(urlErr.code.rawValue))...")
             }
         } catch {
             if case .unpaired = connectionBadge { return }
@@ -496,6 +548,20 @@ final class MobileSyncStore: ObservableObject {
                 } else {
                     Haptics.notifyWarning()
                     self.showToast(decoded.error ?? decoded.message ?? "Thao tác không thành công.", tone: "red")
+                }
+            } catch let decErr as DecodingError {
+                if !Task.isCancelled {
+                    Haptics.notifyWarning()
+                    self.showToast("Lỗi giải mã phản hồi lệnh: \(describeDecodingError(decErr))", tone: "red")
+                }
+            } catch let urlErr as URLError {
+                if !Task.isCancelled {
+                    Haptics.notifyWarning()
+                    if urlErr.code == .appTransportSecurityRequiresSecureConnection {
+                        self.showToast("Lỗi ATS khi gửi lệnh tới PC.", tone: "red")
+                    } else {
+                        self.showToast("Lỗi mạng Tailscale tới PC (URLError \(urlErr.code.rawValue)).", tone: "red")
+                    }
                 }
             } catch {
                 if !Task.isCancelled {
