@@ -469,26 +469,35 @@ struct ChatMessageRow: View {
                 }
             }
         } else {
-            // Agent / Bridge card aligned LEFT with role badge, Copy, Translate & Plan Approval Card
+            // Agent / Bridge card aligned LEFT with Style 3B Structured Dashboard layout, Verdict Pill, Copy, Translate & Plan Approval Card
             let accent = BridgeTheme.slotAccent(msg.slot_id)
             let isCopied = store.copiedMessageUid == msg.message_uid
             let translateKey = msg.translation_key
             let translating = msg.is_translating || store.isActionBusy("tr_\(msg.message_uid)")
+            let displayedText = (!msg.translated_vi.isEmpty && showVietnameseTranslation)
+                ? msg.translated_vi
+                : msg.body
+            let parsed3B = Style3BMessageParser.parse(
+                messageUid: msg.message_uid,
+                rawText: displayedText,
+                workspacePath: store.state.active_workspace_path,
+                isStreaming: msg.streaming
+            )
 
             HStack {
-                VStack(alignment: .leading, spacing: 9) {
-                    // Header row: colored Agent role badge + Model/Complexity badge + Copy + Translate
+                VStack(alignment: .leading, spacing: 10) {
+                    // Header row: colored Agent role badge + Translate/Copy + Right-Aligned Style 3B Verdict Badge
                     HStack(spacing: 6) {
                         Text(msg.author.isEmpty ? msg.slot_id.capitalized : msg.author)
                             .font(.system(size: 11.5, weight: .bold))
                             .foregroundStyle(accent.fg)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
                             .background(accent.bg)
                             .clipShape(Capsule())
                             .overlay(Capsule().stroke(accent.border, lineWidth: 1))
 
-                        if !msg.model_badge.isEmpty {
+                        if parsed3B.verdict == nil && !msg.model_badge.isEmpty {
                             Text(msg.model_badge)
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(BridgeTheme.textSecondary)
@@ -498,8 +507,6 @@ struct ChatMessageRow: View {
                                 .clipShape(Capsule())
                                 .lineLimit(1)
                         }
-
-                        Spacer(minLength: 2)
 
                         // Translate button (`🌐 Dịch TV`)
                         if !msg.body.isEmpty && !msg.streaming {
@@ -525,7 +532,7 @@ struct ChatMessageRow: View {
                                         .font(.system(size: 11, weight: .semibold))
                                 }
                                 .foregroundStyle(BridgeTheme.primaryBlue)
-                                .padding(.horizontal, 7)
+                                .padding(.horizontal, 6.5)
                                 .padding(.vertical, 3.5)
                                 .background(BridgeTheme.primaryBlueSoft)
                                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -548,19 +555,35 @@ struct ChatMessageRow: View {
                                     .font(.system(size: 11, weight: .semibold))
                             }
                             .foregroundStyle(isCopied ? BridgeTheme.emerald : BridgeTheme.textSecondary)
-                            .padding(.horizontal, 7)
+                            .padding(.horizontal, 6.5)
                             .padding(.vertical, 3.5)
                             .background(isCopied ? BridgeTheme.emeraldSoft : BridgeTheme.bgSubtle)
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                         .buttonStyle(.plain)
+
+                        Spacer(minLength: 2)
+
+                        // Style 3B Top-Right Verdict Pill (`✓ PASS` / `✓ APPROVE` / `↻ REVISE` / `BLOCKED`)
+                        if let v = parsed3B.verdict {
+                            let vp = BridgeTheme.toneColors(v.tone)
+                            HStack(spacing: 3.5) {
+                                Image(systemName: v.iconName)
+                                    .font(.system(size: 10, weight: .bold))
+                                Text(v.displayText)
+                                    .font(.system(size: 11, weight: .bold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(vp.fg)
+                            .padding(.horizontal, 8.5)
+                            .padding(.vertical, 4)
+                            .background(vp.bg)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(vp.border, lineWidth: 1))
+                        }
                     }
 
-                    // Body or Live Streaming Status
-                    let displayedText = (!msg.translated_vi.isEmpty && showVietnameseTranslation)
-                        ? msg.translated_vi
-                        : msg.body
-
+                    // Body or Live Streaming Status (Style 3B Rich Structured Dashboard View)
                     if displayedText.isEmpty && msg.streaming {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
@@ -569,10 +592,12 @@ struct ChatMessageRow: View {
                                 .foregroundStyle(BridgeTheme.textMuted)
                         }
                     } else {
-                        Text(displayedText)
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(msg.sender_kind == "error" ? BridgeTheme.dangerRed : BridgeTheme.textPrimary)
-                            .textSelection(.enabled)
+                        MessageStyle3BBodyView(
+                            store: store,
+                            msg: msg,
+                            displayedText: displayedText,
+                            parsed: parsed3B
+                        )
                     }
 
                     // Inline Codex Workflow Plan Approval Card (`Bảng 1 - Phải`)
@@ -580,8 +605,13 @@ struct ChatMessageRow: View {
                         PlanProposalCardView(store: store, msg: msg, plan: plan)
                     }
 
-                    if !msg.meta.isEmpty {
-                        Text(msg.meta)
+                    // Footer metadata caption (preserves model badge when Verdict pill occupies top-right)
+                    let footerParts = [
+                        (parsed3B.verdict != nil && !msg.model_badge.isEmpty) ? msg.model_badge : "",
+                        msg.meta
+                    ].filter { !$0.isEmpty }
+                    if !footerParts.isEmpty {
+                        Text(footerParts.joined(separator: " · "))
                             .font(.system(size: 10.5))
                             .foregroundStyle(BridgeTheme.textMuted)
                     }
@@ -595,7 +625,7 @@ struct ChatMessageRow: View {
                         .stroke(msg.sender_kind == "error" ? BridgeTheme.dangerBorder : BridgeTheme.borderSubtle, lineWidth: 1)
                 )
 
-                Spacer(minLength: 20)
+                Spacer(minLength: 10)
             }
         }
     }
