@@ -14,7 +14,7 @@ on:
 jobs:
   build-unsigned-ipa:
     name: Build BridgeMobile.ipa (macOS Xcode)
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 25
 
     steps:
