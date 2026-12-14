@@ -1,0 +1,725 @@
+import SwiftUI
+
+struct TopSyncHeaderBar: View {
+    @ObservedObject var store: MobileSyncStore
+
+    var body: some View {
+        HStack(spacing: 8) {
+            // Project Selector Menu (`Auto-VidiSub ▾`)
+            Menu {
+                ForEach(store.state.projects) { proj in
+                    Button {
+                        store.dispatchCommand(
+                            busyKey: "select_project",
+                            action: "select_project",
+                            payload: ["project_id": .string(proj.project_id)]
+                        )
+                    } label: {
+                        HStack {
+                            Text(proj.name)
+                            if proj.is_selected {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(store.state.active_project_name.isEmpty ? "Chọn dự án" : store.state.active_project_name)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(BridgeTheme.textPrimary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(BridgeTheme.textMuted)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(BridgeTheme.bgSubtle)
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(BridgeTheme.borderSubtle, lineWidth: 1))
+            }
+            .disabled(store.state.workflows.action_busy || store.isActionBusy("select_project"))
+
+            // Live Tailscale `seq_id` Status Pill (`● PC · seq #1248`)
+            Button {
+                if store.endpoint == nil {
+                    store.showPairingSheet = true
+                } else {
+                    store.connectAndCatchUp()
+                }
+            } label: {
+                syncBadgePill
+            }
+            .buttonStyle(.plain)
+
+            Spacer(minLength: 4)
+
+            // Active Task Quick Link Pill (`TASK-... ▾`)
+            if !store.state.workflows.tasks.isEmpty {
+                Menu {
+                    ForEach(store.state.workflows.tasks) { task in
+                        Button {
+                            store.dispatchCommand(
+                                busyKey: "select_task",
+                                action: "select_task",
+                                payload: ["task_id": .string(task.task_id)]
+                            )
+                        } label: {
+                            Text("\(task.task_id): \(task.title)")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(store.state.workflows.active_task_id.isEmpty ? "Tác vụ" : store.state.workflows.active_task_id)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(BridgeTheme.textSecondary)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(BridgeTheme.textMuted)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(BridgeTheme.bgSubtle)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(BridgeTheme.borderSubtle, lineWidth: 1))
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(BridgeTheme.bgSurface)
+    }
+
+    @ViewBuilder
+    private var syncBadgePill: some View {
+        switch store.connectionBadge {
+        case .unpaired:
+            StatusPill(text: "Ghép đôi PC", tone: "amber")
+        case .connecting:
+            StatusPill(text: "Đang nối PC...", tone: "blue")
+        case .connected:
+            StatusPill(text: "PC · seq #\(store.lastSeqId)", tone: "green")
+        case .reconnecting:
+            StatusPill(text: "Nối lại · #\(store.lastSeqId)", tone: "amber")
+        }
+    }
+}
+
+struct InteractionView: View {
+    @ObservedObject var store: MobileSyncStore
+    @State private var composerText: String = ""
+    @FocusState private var composerFocused: Bool
+
+    private let channels: [(id: String, label: String)] = [
+        ("group", "Kênh Chung"),
+        ("codex", "Codex"),
+        ("hydrogen", "Hydrogen"),
+        ("neon", "Neon"),
+        ("carbon", "Carbon"),
+        ("flexible", "Flex")
+    ]
+
+    private var activeMessages: [MobileChatMessageDto] {
+        if store.selectedChannel == "group" {
+            return store.state.group_messages
+        }
+        return store.state.slots.first(where: { $0.slot_id == store.selectedChannel })?.messages ?? []
+    }
+
+    private var targetSendingSlot: MobileSlotDto? {
+        let targetId = store.selectedChannel == "group" ? "codex" : store.selectedChannel
+        return store.state.slots.first(where: { $0.slot_id == targetId })
+    }
+
+    private var isTargetSending: Bool {
+        guard let s = targetSendingSlot else { return false }
+        return s.is_busy || s.is_cancelling || store.isActionBusy("send_msg_\(s.slot_id)")
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TopSyncHeaderBar(store: store)
+
+            Divider().overlay(BridgeTheme.borderSubtle)
+
+            // Horizontal Channel Selector Pills (`Kênh Chung · Codex · Hydrogen · Neon · Carbon · Flex`)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(channels, id: \.id) { ch in
+                        let isSelected = store.selectedChannel == ch.id
+                        Button {
+                            guard store.selectedChannel != ch.id else { return }
+                            Haptics.tapLight()
+                            store.setDraft(composerText, for: store.selectedChannel)
+                            store.selectedChannel = ch.id
+                            composerText = store.draft(for: ch.id)
+                        } label: {
+                            Text(ch.label)
+                                .font(.system(size: 13, weight: isSelected ? .bold : .medium))
+                                .foregroundStyle(isSelected ? Color.white : BridgeTheme.textSecondary)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 7)
+                                .background(isSelected ? BridgeTheme.primaryBlue : BridgeTheme.bgSubtle)
+                                .clipShape(Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .stroke(isSelected ? BridgeTheme.primaryBlue : BridgeTheme.borderSubtle, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+            }
+            .background(BridgeTheme.bgSurface)
+
+            Divider().overlay(BridgeTheme.borderSubtle)
+
+            // 60fps Coalesced Messenger ScrollView (Preserves bottom anchor across tab switches!)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 12) {
+                        if store.endpoint == nil {
+                            unpairedPromptCard
+                        } else if activeMessages.isEmpty {
+                            emptyChannelCard
+                        } else {
+                            if store.selectedChannel != "group",
+                               let slot = targetSendingSlot,
+                               !slot.selected_session_id.isEmpty {
+                                Button {
+                                    store.dispatchCommand(
+                                        busyKey: "older_\(slot.slot_id)",
+                                        action: "load_older_history",
+                                        payload: ["slot_id": .string(slot.slot_id)]
+                                    )
+                                } label: {
+                                    Text(store.isActionBusy("older_\(slot.slot_id)") ? "Đang tải tin cũ..." : "↑ Tải thêm lịch sử hội thoại")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(BridgeTheme.textSecondary)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(BridgeTheme.bgSurface)
+                                        .clipShape(Capsule())
+                                        .overlay(Capsule().stroke(BridgeTheme.borderSubtle, lineWidth: 1))
+                                }
+                                .disabled(store.isActionBusy("older_\(slot.slot_id)"))
+                            }
+
+                            ForEach(activeMessages) { msg in
+                                ChatMessageRow(store: store, msg: msg)
+                                    .id(msg.message_uid)
+                            }
+                        }
+                        Color.clear
+                            .frame(height: 2)
+                            .id("BOTTOM_ANCHOR")
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                }
+                .background(BridgeTheme.bgShell)
+                .onTapGesture {
+                    composerFocused = false
+                }
+                .onAppear {
+                    composerText = store.draft(for: store.selectedChannel)
+                    scrollToBottom(proxy, animated: false)
+                }
+                .onChange(of: store.selectedChannel) { _ in
+                    scrollToBottom(proxy, animated: false)
+                }
+                .onChange(of: activeMessages.last?.message_uid) { _ in
+                    scrollToBottom(proxy, animated: true)
+                }
+                .onChange(of: activeMessages.last?.body.count) { _ in
+                    if activeMessages.last?.streaming == true {
+                        scrollToBottom(proxy, animated: false)
+                    }
+                }
+            }
+
+            Divider().overlay(BridgeTheme.borderSubtle)
+
+            // Bottom Composer Bar (`📋 Lập kế hoạch: BẬT/TẮT` + TextField + Send / Cancel)
+            composerBar
+        }
+    }
+
+    private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool) {
+        if animated {
+            withAnimation(.easeOut(duration: 0.16)) {
+                proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+            }
+        } else {
+            proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+        }
+    }
+
+    private var unpairedPromptCard: some View {
+        BridgeCard {
+            HStack(spacing: 8) {
+                Image(systemName: "qrcode.viewfinder")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(BridgeTheme.primaryBlue)
+                Text("Ghép đôi với Bridge V2 trên máy tính PC")
+                    .font(.system(size: 14.5, weight: .bold))
+                    .foregroundStyle(BridgeTheme.textPrimary)
+            }
+            Text("Mở Bridge V2 trên Windows -> Cài đặt -> 2. Kết nối để bật Đồng bộ iPhone qua Tailscale và quét mã QR một lần.")
+                .font(.system(size: 13))
+                .foregroundStyle(BridgeTheme.textSecondary)
+            BusyActionButton(
+                title: "Quét mã QR / Nhập PIN ghép đôi",
+                icon: "qrcode",
+                style: .primaryBlue,
+                fullWidth: true
+            ) {
+                store.showPairingSheet = true
+            }
+        }
+    }
+
+    private var emptyChannelCard: some View {
+        BridgeCard {
+            Text(store.selectedChannel == "group"
+                 ? "Kênh Chung (Nhóm 5 Agent)"
+                 : "Chưa có tin nhắn trong phiên này")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(BridgeTheme.textPrimary)
+            Text(store.selectedChannel == "group"
+                 ? "Mọi phản hồi từ cả 5 Agent (Codex, Hydrogen, Neon, Carbon, Flex) sẽ xuất hiện theo đúng thứ tự thời gian tại đây. Khi bạn nhắn tin ở Kênh Chung, tin nhắn được gửi trực tiếp cho Codex."
+                 : "Hãy gửi yêu cầu bên dưới hoặc mở tab Đặc vụ để chọn/tạo phiên làm việc mới.")
+                .font(.system(size: 13))
+                .foregroundStyle(BridgeTheme.textSecondary)
+        }
+    }
+
+    private var composerBar: some View {
+        let isCodexRoute = (store.selectedChannel == "group" || store.selectedChannel == "codex")
+        let targetId = isCodexRoute ? "codex" : store.selectedChannel
+        let slotCancelling = targetSendingSlot?.is_cancelling == true
+        let globalBusy = store.state.workflows.action_busy
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                if isCodexRoute {
+                    Button {
+                        Haptics.tapLight()
+                        store.askCodexForPlan.toggle()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "list.clipboard")
+                                .font(.system(size: 11.5, weight: .semibold))
+                            Text(store.askCodexForPlan ? "Lập kế hoạch: BẬT" : "Lập kế hoạch: TẮT")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .foregroundStyle(store.askCodexForPlan ? BridgeTheme.emerald : BridgeTheme.textSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(store.askCodexForPlan ? BridgeTheme.emeraldSoft : BridgeTheme.bgSubtle)
+                        .clipShape(Capsule())
+                        .overlay(
+                            Capsule().stroke(
+                                store.askCodexForPlan ? BridgeTheme.emeraldBorder : BridgeTheme.borderSubtle,
+                                lineWidth: 1
+                            )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                } else if let s = targetSendingSlot {
+                    StatusPill(
+                        text: "\(s.display_name) · \(s.is_connected ? "Đã kết nối" : "Chưa kết nối")",
+                        tone: s.is_connected ? "green" : "gray"
+                    )
+                }
+
+                Spacer()
+
+                if isTargetSending {
+                    Button {
+                        guard !slotCancelling else { return }
+                        Haptics.tapLight()
+                        store.cancelLocalAndRemote(
+                            busyKey: "send_msg_\(targetId)",
+                            remoteCancelAction: "cancel_slot_turn",
+                            payload: ["slot_id": .string(targetId)]
+                        )
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 10))
+                            Text(slotCancelling ? "Đang hủy..." : "Hủy lượt")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(BridgeTheme.dangerRed.opacity(slotCancelling ? 0.55 : 1.0))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(slotCancelling)
+                }
+            }
+
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(
+                    isCodexRoute ? "Nhắn cho Codex..." : "Nhắn cho \(targetSendingSlot?.display_name ?? "Agent")...",
+                    text: $composerText,
+                    axis: .vertical
+                )
+                .lineLimit(1...5)
+                .font(.system(size: 14))
+                .focused($composerFocused)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 9)
+                .background(BridgeTheme.bgSubtle)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(BridgeTheme.borderSubtle, lineWidth: 1)
+                )
+                .onChange(of: composerText) { newValue in
+                    store.setDraft(newValue, for: store.selectedChannel)
+                }
+
+                let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let canSend = !trimmed.isEmpty && !isTargetSending && !globalBusy && store.endpoint != nil
+
+                Button {
+                    guard canSend else { return }
+                    Haptics.tapLight()
+                    let textToSend = trimmed
+                    composerText = ""
+                    store.setDraft("", for: store.selectedChannel)
+                    composerFocused = false
+                    store.dispatchCommand(
+                        busyKey: "send_msg_\(targetId)",
+                        action: "send_message",
+                        payload: [
+                            "target": .string(store.selectedChannel),
+                            "text": .string(textToSend),
+                            "ask_plan": .bool(isCodexRoute && store.askCodexForPlan)
+                        ]
+                    )
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(canSend ? BridgeTheme.primaryBlue : Color(red: 148 / 255, green: 163 / 255, blue: 184 / 255))
+                            .frame(width: 36, height: 36)
+                        if isTargetSending {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        } else {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSend)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(BridgeTheme.bgSurface)
+    }
+}
+
+struct ChatMessageRow: View {
+    @ObservedObject var store: MobileSyncStore
+    let msg: MobileChatMessageDto
+    @State private var showVietnameseTranslation: Bool = true
+
+    var body: some View {
+        if msg.sender_kind == "you" {
+            // User bubble aligned RIGHT in Messenger `#2563EB` blue
+            HStack {
+                Spacer(minLength: 48)
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(msg.body)
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(BridgeTheme.primaryBlue)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+                    HStack(spacing: 8) {
+                        if !msg.meta.isEmpty {
+                            Text(msg.meta)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(BridgeTheme.textMuted)
+                        }
+                        Button {
+                            store.copyToClipboard(msg.body, messageUid: msg.message_uid)
+                        } label: {
+                            Text(store.copiedMessageUid == msg.message_uid ? "✓ Đã chép" : "Chép")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(BridgeTheme.textSecondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        } else {
+            // Agent / Bridge card aligned LEFT with role badge, Copy, Translate & Plan Approval Card
+            let accent = BridgeTheme.slotAccent(msg.slot_id)
+            let isCopied = store.copiedMessageUid == msg.message_uid
+            let translateKey = msg.translation_key
+            let translating = msg.is_translating || store.isActionBusy("tr_\(msg.message_uid)")
+
+            HStack {
+                VStack(alignment: .leading, spacing: 9) {
+                    // Header row: colored Agent role badge + Model/Complexity badge + Copy + Translate
+                    HStack(spacing: 6) {
+                        Text(msg.author.isEmpty ? msg.slot_id.capitalized : msg.author)
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(accent.fg)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(accent.bg)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(accent.border, lineWidth: 1))
+
+                        if !msg.model_badge.isEmpty {
+                            Text(msg.model_badge)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(BridgeTheme.textSecondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(BridgeTheme.bgSubtle)
+                                .clipShape(Capsule())
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: 2)
+
+                        // Translate button (`🌐 Dịch TV`)
+                        if !msg.body.isEmpty && !msg.streaming {
+                            Button {
+                                if !msg.translated_vi.isEmpty {
+                                    showVietnameseTranslation.toggle()
+                                } else {
+                                    showVietnameseTranslation = true
+                                    store.dispatchCommand(
+                                        busyKey: "tr_\(msg.message_uid)",
+                                        action: "translate_text",
+                                        payload: [
+                                            "source_key": .string(translateKey),
+                                            "text": .string(msg.body)
+                                        ]
+                                    )
+                                }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "globe")
+                                        .font(.system(size: 10.5))
+                                    Text(translating ? "Đang dịch..." : (!msg.translated_vi.isEmpty && showVietnameseTranslation ? "Bản gốc" : "Dịch TV"))
+                                        .font(.system(size: 11, weight: .semibold))
+                                }
+                                .foregroundStyle(BridgeTheme.primaryBlue)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3.5)
+                                .background(BridgeTheme.primaryBlueSoft)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(translating)
+                        }
+
+                        // Copy button (`📋 Chép`)
+                        Button {
+                            let contentToCopy = (!msg.translated_vi.isEmpty && showVietnameseTranslation)
+                                ? msg.translated_vi
+                                : msg.body
+                            store.copyToClipboard(contentToCopy, messageUid: msg.message_uid)
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 10))
+                                Text(isCopied ? "Đã chép" : "Chép")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            .foregroundStyle(isCopied ? BridgeTheme.emerald : BridgeTheme.textSecondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3.5)
+                            .background(isCopied ? BridgeTheme.emeraldSoft : BridgeTheme.bgSubtle)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // Body or Live Streaming Status
+                    let displayedText = (!msg.translated_vi.isEmpty && showVietnameseTranslation)
+                        ? msg.translated_vi
+                        : msg.body
+
+                    if displayedText.isEmpty && msg.streaming {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text(msg.status_text.isEmpty ? "Đang suy luận và soạn phản hồi..." : msg.status_text)
+                                .font(.system(size: 13))
+                                .foregroundStyle(BridgeTheme.textMuted)
+                        }
+                    } else {
+                        Text(displayedText)
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(msg.sender_kind == "error" ? BridgeTheme.dangerRed : BridgeTheme.textPrimary)
+                            .textSelection(.enabled)
+                    }
+
+                    // Inline Codex Workflow Plan Approval Card (`Bảng 1 - Phải`)
+                    if let plan = msg.plan_card {
+                        PlanProposalCardView(store: store, msg: msg, plan: plan)
+                    }
+
+                    if !msg.meta.isEmpty {
+                        Text(msg.meta)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(BridgeTheme.textMuted)
+                    }
+                }
+                .padding(13)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(msg.sender_kind == "error" ? BridgeTheme.dangerSoft : BridgeTheme.bgSurface)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(msg.sender_kind == "error" ? BridgeTheme.dangerBorder : BridgeTheme.borderSubtle, lineWidth: 1)
+                )
+
+                Spacer(minLength: 20)
+            }
+        }
+    }
+}
+
+struct PlanProposalCardView: View {
+    @ObservedObject var store: MobileSyncStore
+    let msg: MobileChatMessageDto
+    let plan: MobilePlanCardDto
+
+    var body: some View {
+        let busyKeyStart = "plan_start_\(plan.plan_uid)"
+        let busyKeyOnly = "plan_only_\(plan.plan_uid)"
+        let isApproving = plan.is_approving
+            || store.isActionBusy(busyKeyStart)
+            || store.isActionBusy(busyKeyOnly)
+            || store.state.workflows.action_busy
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Kế hoạch Quy trình (DAG · \(max(3, plan.steps_summary.count)) Bước)")
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundStyle(BridgeTheme.textPrimary)
+                Spacer()
+                if !plan.linked_task_id.isEmpty {
+                    StatusPill(text: plan.linked_task_id, tone: "green")
+                }
+            }
+
+            Text(plan.title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(BridgeTheme.primaryBlue)
+
+            if !plan.steps_summary.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(plan.steps_summary.enumerated()), id: \.offset) { idx, stepLine in
+                        Text("\(idx == 0 ? "" : "→ ")\(idx + 1). \(stepLine)")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(BridgeTheme.textSecondary)
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("1. Thực thi (\(plan.executor_slot.capitalized))")
+                    Text("→ 2. Kiểm chứng Độc lập (\(plan.verifier_slot.capitalized))")
+                    Text("→ 3. Duyệt kỹ thuật (Codex)")
+                }
+                .font(.system(size: 12.5))
+                .foregroundStyle(BridgeTheme.textSecondary)
+            }
+
+            if !plan.target_paths.isEmpty {
+                Text("Phạm vi: \(plan.target_paths.joined(separator: ", "))")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(BridgeTheme.textMuted)
+            }
+
+            if !plan.is_valid && !plan.validation_warning.isEmpty {
+                Text("⚠️ \(plan.validation_warning)")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(BridgeTheme.dangerRed)
+            } else if !plan.linked_task_id.isEmpty {
+                BusyActionButton(
+                    title: "Mở Quy trình \(plan.linked_task_id)",
+                    icon: "arrow.right.circle",
+                    style: .outline,
+                    fullWidth: true
+                ) {
+                    store.selectedTab = 1
+                }
+            } else {
+                VStack(spacing: 8) {
+                    BusyActionButton(
+                        title: "✓ Duyệt & Bắt đầu Quy trình",
+                        busyTitle: "Đang khởi tạo quy trình...",
+                        style: .primaryBlue,
+                        isBusy: isApproving,
+                        isEnabled: plan.is_valid,
+                        fullWidth: true
+                    ) {
+                        store.dispatchCommand(
+                            busyKey: busyKeyStart,
+                            action: "approve_plan",
+                            payload: [
+                                "plan_uid": .string(plan.plan_uid),
+                                "message_uid": .string(msg.message_uid),
+                                "message_body": .string(msg.body),
+                                "start_immediately": .bool(true)
+                            ]
+                        ) { _ in
+                            store.selectedTab = 1
+                        }
+                    }
+
+                    BusyActionButton(
+                        title: "Chỉ tạo Kế hoạch (Xem DAG)",
+                        busyTitle: "Đang tạo sơ đồ DAG...",
+                        style: .outline,
+                        isBusy: isApproving,
+                        isEnabled: plan.is_valid,
+                        fullWidth: true
+                    ) {
+                        store.dispatchCommand(
+                            busyKey: busyKeyOnly,
+                            action: "approve_plan",
+                            payload: [
+                                "plan_uid": .string(plan.plan_uid),
+                                "message_uid": .string(msg.message_uid),
+                                "message_body": .string(msg.body),
+                                "start_immediately": .bool(false)
+                            ]
+                        ) { _ in
+                            store.selectedTab = 1
+                        }
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(BridgeTheme.bgShell)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(BridgeTheme.primaryBlueBorder, lineWidth: 1)
+        )
+    }
+}

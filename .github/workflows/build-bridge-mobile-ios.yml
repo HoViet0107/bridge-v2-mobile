@@ -1,0 +1,94 @@
+name: Build BridgeMobile iOS (.ipa for iPhone 13 / SideStore)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "v2-mobile-ios/**"
+      - ".future/codex-agy-bridge/v2-mobile-ios/**"
+      - ".github/workflows/build-bridge-mobile-ios.yml"
+
+jobs:
+  build-unsigned-ipa:
+    name: Build BridgeMobile.ipa (macOS Xcode)
+    runs-on: macos-14
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate v2-mobile-ios directory (supports standalone repo or monorepo root)
+        id: locate
+        run: |
+          if [ -f "v2-mobile-ios/project.yml" ]; then
+            echo "ios_dir=v2-mobile-ios" >> "$GITHUB_OUTPUT"
+          elif [ -f "project.yml" ] && [ -d "BridgeMobile" ]; then
+            echo "ios_dir=." >> "$GITHUB_OUTPUT"
+          elif [ -f ".future/codex-agy-bridge/v2-mobile-ios/project.yml" ]; then
+            echo "ios_dir=.future/codex-agy-bridge/v2-mobile-ios" >> "$GITHUB_OUTPUT"
+          else
+            echo "Error: Could not find v2-mobile-ios/project.yml in repository!"
+            exit 1
+          fi
+
+      - name: Ensure XcodeGen is installed
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate BridgeMobile.xcodeproj via XcodeGen
+        working-directory: ${{ steps.locate.outputs.ios_dir }}
+        run: |
+          xcodegen generate
+          ls -la BridgeMobile.xcodeproj
+
+      - name: Compile Release-iphoneos App Bundle (Unsigned for SideStore / Sideloadly)
+        working-directory: ${{ steps.locate.outputs.ios_dir }}
+        run: |
+          xcodebuild \
+            -project BridgeMobile.xcodeproj \
+            -scheme BridgeMobile \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            ARCHS="arm64" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            clean build
+
+      - name: Package Payload into BridgeMobile.ipa + SHA-256 Checksum
+        run: |
+          APP_BUNDLE="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/BridgeMobile.app"
+          if [ ! -d "$APP_BUNDLE" ]; then
+            echo "Error: BridgeMobile.app not found at $APP_BUNDLE"
+            exit 1
+          fi
+
+          OUT_DIR="$RUNNER_TEMP/ipa_out"
+          mkdir -p "$OUT_DIR/Payload"
+          cp -R "$APP_BUNDLE" "$OUT_DIR/Payload/BridgeMobile.app"
+
+          cd "$OUT_DIR"
+          zip -qry BridgeMobile.ipa Payload
+          shasum -a 256 BridgeMobile.ipa > BridgeMobile.ipa.sha256.txt
+          ls -lh BridgeMobile.ipa
+          cat BridgeMobile.ipa.sha256.txt
+
+      - name: Upload BridgeMobile.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BridgeMobile-iOS-iPhone13-ipa
+          path: |
+            ${{ runner.temp }}/ipa_out/BridgeMobile.ipa
+            ${{ runner.temp }}/ipa_out/BridgeMobile.ipa.sha256.txt
+          retention-days: 90
+          if-no-files-found: error

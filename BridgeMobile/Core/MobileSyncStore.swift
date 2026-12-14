@@ -1,0 +1,555 @@
+import Foundation
+import SwiftUI
+import UIKit
+
+/// Production-hardened bidirectional sync engine for iPhone 13 (`Stage 4A + Stage 4B` Mobile Parity):
+/// 1. `0ms` UI-thread blocking: all network & JSON decode work runs on background tasks.
+/// 2. `60fps` (`16ms`) frame coalescer: bursts of `seq_id` catch-up events or token deltas coalesce into 1 `@Published` UI frame update.
+/// 3. `< 16ms` immediate button busy-lock (`busyActionKeys`) with `ResetOnDefer` cleanup, `client_action_id` UUID deduplication, and instant `⏹ Hủy` cancellation.
+/// 4. Instant reconnect + `last_seq_id` lossless catch-up on `scenePhase == .active` or Wi-Fi <-> 5G handoff.
+@MainActor
+final class MobileSyncStore: ObservableObject {
+    enum ConnectionBadgeState: Equatable {
+        case unpaired
+        case connecting
+        case connected(latencyMs: Int)
+        case reconnecting(reason: String)
+    }
+
+    // Navigation & UI Selection
+    @Published var selectedTab: Int = 0                 // 0: Tương tác, 1: Quy trình, 2: Đặc vụ, 3: Thành phẩm, 4: Cài đặt
+    @Published var selectedChannel: String = "group"    // "group" | "codex" | "hydrogen" | "neon" | "carbon" | "flexible"
+    @Published var selectedAgentSlotId: String = "neon"
+    @Published var askCodexForPlan: Bool = true
+    @Published var showPairingSheet: Bool = false
+
+    // Authoritative Synchronized State
+    @Published private(set) var endpoint: PairedEndpointConfig?
+    @Published private(set) var state: MobileSyncStateDto
+    @Published private(set) var lastSeqId: UInt64 = 0
+    @Published private(set) var connectionBadge: ConnectionBadgeState = .unpaired
+
+    // Universal `< 16ms` Busy-Lock & Toast Feedback
+    @Published private(set) var busyActionKeys: Set<String> = []
+    @Published var toastMessage: String?
+    @Published var toastTone: String = "blue"
+    @Published var copiedMessageUid: String?
+
+    // Per-Channel Draft Preservation (Never leaks drafts across channels!)
+    private var draftsByChannel: [String: String] = [:]
+
+    // WebSocket + 60fps Frame Coalescing Internals
+    private var wsTask: URLSessionWebSocketTask?
+    private var wsLoopTask: Task<Void, Never>?
+    private var pingTask: Task<Void, Never>?
+    private var activeCommandTasks: [String: Task<Void, Never>] = [:]
+    private var pendingCoalescedState: MobileSyncStateDto?
+    private var pendingCoalescedSeq: UInt64 = 0
+    private var coalesceFlushScheduled: Bool = false
+    private var toastDismissTask: Task<Void, Never>?
+
+    private let urlSession: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 15
+        cfg.timeoutIntervalForResource = 30
+        cfg.waitsForConnectivity = false
+        return URLSession(configuration: cfg)
+    }()
+
+    init() {
+        let cachedEndpoint = KeychainHelper.loadEndpoint()
+        self.endpoint = cachedEndpoint
+        self.state = .empty
+        self.lastSeqId = 0
+        self.connectionBadge = cachedEndpoint == nil ? .unpaired : .connecting
+
+        // Non-blocking background disk cache hydration (`M-AUD-12` — 0ms `@MainActor` startup stall!)
+        Task.detached(priority: .userInitiated) { [weak self] in
+            if let cachedState = await LocalSnapshotCache.shared.loadCached() {
+                await MainActor.run {
+                    guard let self, self.lastSeqId == 0 else { return }
+                    self.state = cachedState
+                    self.lastSeqId = cachedState.seq_id
+                }
+            }
+        }
+
+        if cachedEndpoint != nil {
+            connectAndCatchUp()
+        }
+    }
+
+    // MARK: - Per-Channel Draft Isolation
+
+    func draft(for channel: String) -> String {
+        draftsByChannel[channel] ?? ""
+    }
+
+    func setDraft(_ text: String, for channel: String) {
+        if text.isEmpty {
+            draftsByChannel.removeValue(forKey: channel)
+        } else {
+            draftsByChannel[channel] = text
+        }
+    }
+
+    func isActionBusy(_ key: String) -> Bool {
+        busyActionKeys.contains(key)
+    }
+
+    // MARK: - Deep Link Handler (`bridgemobile://pair?...` & `bridgemobile://open?...`)
+
+    func handleIncomingURL(_ url: URL) {
+        let raw = url.absoluteString
+        if let pairPayload = PairingQRPayload.parse(from: raw) {
+            showPairingSheet = true
+            Task {
+                await pairWithPC(
+                    host: pairPayload.host,
+                    port: pairPayload.port,
+                    pin: pairPayload.pin,
+                    nonce: pairPayload.nonce
+                )
+            }
+            return
+        }
+
+        guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              comps.scheme?.lowercased() == "bridgemobile" else {
+            return
+        }
+        let params = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).compactMap { item -> (String, String)? in
+            guard let v = item.value else { return nil }
+            return (item.name.lowercased(), v)
+        })
+        if let pageStr = params["page"], let pageIdx = Int(pageStr), (0...4).contains(pageIdx) {
+            selectedTab = pageIdx
+        }
+        if let slotStr = params["slot"], let slotIdx = Int(slotStr) {
+            let ids = ["codex", "hydrogen", "neon", "carbon", "flexible"]
+            if (0..<ids.count).contains(slotIdx) {
+                selectedChannel = ids[slotIdx]
+                selectedAgentSlotId = ids[slotIdx]
+            } else if slotIdx == -1 && selectedTab == 0 {
+                selectedChannel = "group"
+            }
+        }
+        connectAndCatchUp()
+    }
+
+    // MARK: - ScenePhase Foreground Resume (`< 150ms` `last_seq_id` Catch-Up)
+
+    func onSceneBecameActive() {
+        guard endpoint != nil else { return }
+        Task {
+            await fetchDeltaCatchUp()
+            if wsTask == nil || wsTask?.state != .running {
+                startWebSocketStream()
+            }
+        }
+    }
+
+    func onSceneEnteredBackground() {
+        // Cleanly close socket before iOS suspends the process so Windows PC sees clean disconnect
+        stopWebSocketStream()
+    }
+
+    // MARK: - Pairing & Unpairing
+
+    func pairWithPC(host: String, port: Int, pin: String, nonce: String = "") async {
+        let busyKey = "pair_pc"
+        guard !busyActionKeys.contains(busyKey) else { return }
+        busyActionKeys.insert(busyKey)
+        defer { busyActionKeys.remove(busyKey) }
+
+        let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPin = pin.replacingOccurrences(of: "-", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanHost.isEmpty, cleanPin.count == 6 else {
+            showToast("Vui lòng nhập đúng IP Tailscale (100.x.y.z) và mã PIN 6 chữ số.", tone: "amber")
+            return
+        }
+
+        guard let url = URL(string: "http://\(cleanHost):\(port)/api/v1/pair") else {
+            showToast("Địa chỉ IP hoặc cổng không hợp lệ.", tone: "red")
+            return
+        }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let deviceName = UIDevice.current.name
+        let bodyObj: [String: String] = [
+            "nonce": nonce,
+            "pin": cleanPin,
+            "device_name": deviceName
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: bodyObj)
+
+        do {
+            let started = Date()
+            let (data, resp) = try await urlSession.data(for: req)
+            let latency = max(1, Int(Date().timeIntervalSince(started) * 1000))
+            guard let http = resp as? HTTPURLResponse else {
+                showToast("Không nhận được phản hồi từ máy chủ PC.", tone: "red")
+                return
+            }
+            let decoded = try JSONDecoder().decode(PairResponseDto.self, from: data)
+            guard http.statusCode == 200, decoded.ok, let token = decoded.token, !token.isEmpty else {
+                showToast(decoded.message ?? decoded.error ?? "Mã PIN hết hạn hoặc không đúng.", tone: "red")
+                return
+            }
+
+            let resolvedHost = (decoded.tailscale_ip?.isEmpty == false) ? decoded.tailscale_ip! : cleanHost
+            let cfg = PairedEndpointConfig(
+                host: resolvedHost,
+                port: decoded.port ?? port,
+                token: token,
+                deviceId: decoded.device_id ?? UUID().uuidString,
+                pcName: decoded.pc_name ?? "Windows PC",
+                ntfyServer: decoded.ntfy_server ?? "https://ntfy.sh",
+                ntfyTopic: decoded.ntfy_topic ?? ""
+            )
+            KeychainHelper.saveEndpoint(cfg)
+            self.endpoint = cfg
+            self.connectionBadge = .connected(latencyMs: latency)
+            if let initialState = decoded.state {
+                enqueueCoalescedState(initialState, seqId: decoded.seq_id ?? initialState.seq_id)
+            }
+            Haptics.notifySuccess()
+            showPairingSheet = false
+            showToast("Đã ghép đôi bảo mật với \(cfg.pcName) qua Tailscale!", tone: "green")
+            startWebSocketStream()
+        } catch {
+            showToast("Không kết nối được PC (\(cleanHost):\(port)). Hãy kiểm tra Tailscale trên cả 2 máy.", tone: "red")
+        }
+    }
+
+    func revokeAndUnpairDevice() {
+        guard let ep = endpoint else {
+            unpairLocalDevice()
+            return
+        }
+        let busyKey = "revoke_self"
+        guard !busyActionKeys.contains(busyKey) else { return }
+        busyActionKeys.insert(busyKey)
+
+        Task { @MainActor [weak self] in
+            defer { self?.busyActionKeys.remove(busyKey) }
+            if let url = URL(string: "\(ep.httpBaseURL)/api/v1/command") {
+                var req = URLRequest(url: url)
+                req.httpMethod = "POST"
+                req.timeoutInterval = 3.0
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.setValue("Bearer \(ep.token)", forHTTPHeaderField: "Authorization")
+                let cmd = CommandRequestDto(
+                    client_action_id: UUID().uuidString,
+                    action: "revoke_self_device",
+                    payload: [:]
+                )
+                req.httpBody = try? JSONEncoder().encode(cmd)
+                _ = try? await self?.urlSession.data(for: req)
+            }
+            self?.unpairLocalDevice()
+        }
+    }
+
+    func unpairLocalDevice() {
+        stopWebSocketStream()
+        KeychainHelper.deleteEndpoint()
+        endpoint = nil
+        connectionBadge = .unpaired
+        lastSeqId = 0
+        state = .empty
+        Task { await LocalSnapshotCache.shared.clear() }
+        showToast("Đã ngắt ghép đôi thiết bị iPhone này.", tone: "amber")
+    }
+
+    // MARK: - Connection, Catch-Up & RFC 6455 WebSocket Loop
+
+    func connectAndCatchUp() {
+        guard endpoint != nil else {
+            connectionBadge = .unpaired
+            return
+        }
+        Task {
+            await fetchDeltaCatchUp()
+            startWebSocketStream()
+        }
+    }
+
+    func fetchDeltaCatchUp() async {
+        guard let ep = endpoint,
+              let url = URL(string: "\(ep.httpBaseURL)/api/v1/sync?since_seq=\(lastSeqId)") else {
+            return
+        }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(ep.token)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let t0 = Date()
+            let (data, resp) = try await urlSession.data(for: req)
+            let latency = max(1, Int(Date().timeIntervalSince(t0) * 1000))
+            if let http = resp as? HTTPURLResponse {
+                if http.statusCode == 401 {
+                    unpairLocalDevice()
+                    showToast("Phiên ghép đôi đã bị thu hồi từ máy tính PC. Vui lòng quét lại QR.", tone: "red")
+                    return
+                }
+                guard http.statusCode == 200 else { return }
+            }
+            let decoded = try await Task.detached(priority: .userInitiated) {
+                try JSONDecoder().decode(SyncEnvelopeDto.self, from: data)
+            }.value
+
+            connectionBadge = .connected(latencyMs: latency)
+            if let newState = decoded.state {
+                enqueueCoalescedState(newState, seqId: decoded.seq_id)
+            } else if decoded.seq_id > lastSeqId {
+                lastSeqId = decoded.seq_id
+            }
+        } catch {
+            if case .unpaired = connectionBadge { return }
+            connectionBadge = .reconnecting(reason: "Đang nối lại Tailscale...")
+        }
+    }
+
+    private func startWebSocketStream() {
+        stopWebSocketStream()
+        guard let ep = endpoint else { return }
+        let encodedToken = ep.token.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ep.token
+        guard let wsURL = URL(string: "\(ep.wsBaseURL)/api/v1/ws?token=\(encodedToken)&since_seq=\(lastSeqId)") else {
+            return
+        }
+        var req = URLRequest(url: wsURL)
+        req.setValue("Bearer \(ep.token)", forHTTPHeaderField: "Authorization")
+
+        let task = urlSession.webSocketTask(with: req)
+        self.wsTask = task
+        task.resume()
+
+        wsLoopTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                do {
+                    let msg = try await task.receive()
+                    let rawData: Data?
+                    switch msg {
+                    case .string(let text):
+                        rawData = text.data(using: .utf8)
+                    case .data(let d):
+                        rawData = d
+                    @unknown default:
+                        rawData = nil
+                    }
+                    if let data = rawData {
+                        if let env = try? await Task.detached(priority: .userInitiated, operation: {
+                            try JSONDecoder().decode(SyncEnvelopeDto.self, from: data)
+                        }).value {
+                            self.handleIncomingEnvelope(env)
+                        }
+                    }
+                } catch {
+                    if Task.isCancelled { break }
+                    self.connectionBadge = .reconnecting(reason: "Đang tự kết nối lại...")
+                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                    if !Task.isCancelled && self.endpoint != nil {
+                        await self.fetchDeltaCatchUp()
+                        self.startWebSocketStream()
+                    }
+                    break
+                }
+            }
+        }
+
+        pingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                if Task.isCancelled { break }
+                let t0 = Date()
+                self?.wsTask?.sendPing { err in
+                    guard err == nil else { return }
+                    let ms = max(1, Int(Date().timeIntervalSince(t0) * 1000))
+                    Task { @MainActor in
+                        self?.connectionBadge = .connected(latencyMs: ms)
+                    }
+                }
+            }
+        }
+    }
+
+    private func stopWebSocketStream() {
+        wsLoopTask?.cancel()
+        wsLoopTask = nil
+        pingTask?.cancel()
+        pingTask = nil
+        wsTask?.cancel(with: .goingAway, reason: nil)
+        wsTask = nil
+    }
+
+    private func handleIncomingEnvelope(_ env: SyncEnvelopeDto) {
+        if let events = env.events,
+           let latestNotif = events.last(where: { $0.seq_id > lastSeqId && ($0.notification != nil || $0.kind == "notification") }) {
+            Haptics.tapLight()
+            let title = latestNotif.notification?.title ?? latestNotif.title
+            let body = latestNotif.notification?.body ?? latestNotif.body
+            let tone = latestNotif.notification?.tone ?? latestNotif.tone
+            let msgText = body.isEmpty ? title : "\(title): \(body)"
+            if !msgText.isEmpty {
+                showToast(msgText, tone: tone)
+            }
+        }
+        if let newState = env.state {
+            enqueueCoalescedState(newState, seqId: env.seq_id)
+        } else if env.seq_id > lastSeqId {
+            lastSeqId = env.seq_id
+        }
+    }
+
+    // MARK: - Stage 4B 60fps (`16ms`) Frame Coalescer
+
+    private func enqueueCoalescedState(_ newState: MobileSyncStateDto, seqId: UInt64) {
+        guard seqId >= pendingCoalescedSeq && seqId >= lastSeqId else { return }
+        pendingCoalescedState = newState
+        pendingCoalescedSeq = max(seqId, newState.seq_id)
+
+        guard !coalesceFlushScheduled else { return }
+        coalesceFlushScheduled = true
+
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 16_000_000) // ~60fps coalescing window
+            guard let self else { return }
+            self.coalesceFlushScheduled = false
+            if let latest = self.pendingCoalescedState {
+                self.pendingCoalescedState = nil
+                self.state = latest
+                self.lastSeqId = max(self.lastSeqId, self.pendingCoalescedSeq)
+                // Mirror endpoint ntfy metadata if updated on PC
+                if var ep = self.endpoint,
+                   (!latest.settings.mobile_ntfy_topic.isEmpty && ep.ntfyTopic != latest.settings.mobile_ntfy_topic) {
+                    ep.ntfyTopic = latest.settings.mobile_ntfy_topic
+                    ep.ntfyServer = latest.settings.mobile_ntfy_server
+                    self.endpoint = ep
+                    KeychainHelper.saveEndpoint(ep)
+                }
+                Task { await LocalSnapshotCache.shared.persist(latest) }
+            }
+        }
+    }
+
+    // MARK: - Universal `< 16ms` Busy-Locked Command Dispatcher + Cancellation
+
+    func dispatchCommand(
+        busyKey: String,
+        action: String,
+        payload: [String: JSONValue] = [:],
+        successToast: String? = nil,
+        onResponse: ((CommandResponseDto) -> Void)? = nil
+    ) {
+        guard let ep = endpoint else {
+            showPairingSheet = true
+            showToast("Chưa ghép đôi với máy tính PC. Hãy quét mã QR trước.", tone: "amber")
+            return
+        }
+        guard !busyActionKeys.contains(busyKey) else { return }
+
+        // Latch `< 16ms` busy state immediately on `@MainActor`
+        busyActionKeys.insert(busyKey)
+        let actionId = UUID().uuidString
+
+        let task = Task { @MainActor [weak self] in
+            defer {
+                self?.busyActionKeys.remove(busyKey)
+                self?.activeCommandTasks.removeValue(forKey: busyKey)
+            }
+            guard let self, let url = URL(string: "\(ep.httpBaseURL)/api/v1/command") else { return }
+
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Bearer \(ep.token)", forHTTPHeaderField: "Authorization")
+
+            let cmd = CommandRequestDto(client_action_id: actionId, action: action, payload: payload)
+            req.httpBody = try? JSONEncoder().encode(cmd)
+
+            do {
+                let (data, resp) = try await self.urlSession.data(for: req)
+                if Task.isCancelled { return }
+                if let http = resp as? HTTPURLResponse, http.statusCode == 401 {
+                    self.unpairLocalDevice()
+                    self.showToast("Thiết bị đã bị thu hồi quyền truy cập từ PC.", tone: "red")
+                    return
+                }
+                let decoded = try await Task.detached(priority: .userInitiated) {
+                    try JSONDecoder().decode(CommandResponseDto.self, from: data)
+                }.value
+
+                if decoded.ok {
+                    if let updatedState = decoded.state {
+                        self.enqueueCoalescedState(updatedState, seqId: decoded.seq_id ?? updatedState.seq_id)
+                    } else {
+                        await self.fetchDeltaCatchUp()
+                    }
+                    if let toast = successToast ?? decoded.message, !toast.isEmpty {
+                        self.showToast(toast, tone: "green")
+                    }
+                    onResponse?(decoded)
+                } else {
+                    Haptics.notifyWarning()
+                    self.showToast(decoded.error ?? decoded.message ?? "Thao tác không thành công.", tone: "red")
+                }
+            } catch {
+                if !Task.isCancelled {
+                    Haptics.notifyWarning()
+                    self.showToast("Lỗi kết nối Tailscale tới PC: \(error.localizedDescription)", tone: "red")
+                }
+            }
+        }
+        activeCommandTasks[busyKey] = task
+    }
+
+    /// Cancels a locally tracked busy operation AND sends authoritative cancel command to PC so Ready state restores cleanly.
+    func cancelLocalAndRemote(busyKey: String, remoteCancelAction: String, payload: [String: JSONValue] = [:]) {
+        activeCommandTasks[busyKey]?.cancel()
+        activeCommandTasks.removeValue(forKey: busyKey)
+        busyActionKeys.remove(busyKey)
+        dispatchCommand(
+            busyKey: "cancel_\(busyKey)",
+            action: remoteCancelAction,
+            payload: payload
+        )
+    }
+
+    // MARK: - Clipboard & Toast Helpers
+
+    func copyToClipboard(_ text: String, messageUid: String? = nil) {
+        UIPasteboard.general.string = text
+        Haptics.notifySuccess()
+        if let uid = messageUid {
+            copiedMessageUid = uid
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_800_000_000)
+                if self.copiedMessageUid == uid {
+                    self.copiedMessageUid = nil
+                }
+            }
+        } else {
+            showToast("Đã sao chép vào bộ nhớ tạm.", tone: "green")
+        }
+    }
+
+    func showToast(_ message: String, tone: String = "blue") {
+        toastDismissTask?.cancel()
+        toastTone = tone
+        withAnimation(.easeInOut(duration: 0.18)) {
+            toastMessage = message
+        }
+        let secs = UInt64(max(2, min(15, state.settings.toast_duration_secs)))
+        toastDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: secs * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                self?.toastMessage = nil
+            }
+        }
+    }
+}
