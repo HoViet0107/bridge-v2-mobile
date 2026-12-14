@@ -197,7 +197,9 @@ struct PairingScannerView: View {
 
         let targetHost = hostInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !targetHost.isEmpty else {
-            store.lastErrorBanner = "Đã nhận mã PIN từ QR. Hãy nhập IP Tailscale của máy tính (100.x.y.z) rồi bấm Ghép đôi."
+            Task { @MainActor in
+                store.showToast("Đã nhận mã PIN từ QR. Hãy nhập IP Tailscale của máy tính (100.x.y.z) rồi bấm Ghép đôi.", tone: "blue")
+            }
             return
         }
         Task {
