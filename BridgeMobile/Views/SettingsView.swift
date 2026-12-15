@@ -138,6 +138,9 @@ struct SettingsView: View {
                 .padding(14)
             }
             .background(BridgeTheme.bgShell)
+            .refreshable {
+                await store.forceFullRefresh()
+            }
             .navigationTitle("Cài đặt")
         }
     }
@@ -448,6 +451,22 @@ struct Settings02ConnectionsView: View {
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(BridgeTheme.textPrimary)
 
+                    if let prov = store.provisioningStatus {
+                        if let warn = prov.warningBannerText {
+                            Text("⚠️ \(warn)")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(BridgeTheme.amber)
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(BridgeTheme.amberSoft)
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        } else {
+                            Text("● Thời hạn chứng chỉ hiện tại: \(prov.statusSummaryText)")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(BridgeTheme.emerald)
+                        }
+                    }
+
                     Text("● Gia hạn trực tiếp trên iPhone qua Phím tắt 1 chạm (StosVPN -> SideStore -> Tailscale)")
                         .font(.system(size: 12.5))
                         .foregroundStyle(BridgeTheme.emerald)
@@ -618,9 +637,12 @@ struct Settings04WorkflowView: View {
 
                     HStack(spacing: 8) {
                         let isManual = wf.execution_mode == "manual"
+                        let modeBusy = store.isActionBusy("set_wf_man") || store.isActionBusy("set_wf_auto")
                         BusyActionButton(
                             title: "Chạy Từng Bước",
                             style: isManual ? .primaryBlue : .outline,
+                            isBusy: store.isActionBusy("set_wf_man"),
+                            isEnabled: !modeBusy,
                             fullWidth: true
                         ) {
                             store.dispatchCommand(
@@ -633,6 +655,8 @@ struct Settings04WorkflowView: View {
                         BusyActionButton(
                             title: "Chạy Tự Động",
                             style: !isManual ? .primaryBlue : .outline,
+                            isBusy: store.isActionBusy("set_wf_auto"),
+                            isEnabled: !modeBusy,
                             fullWidth: true
                         ) {
                             store.dispatchCommand(
@@ -725,6 +749,7 @@ struct Settings04WorkflowView: View {
                     BusyActionButton(
                         title: "↺ Khôi phục mặc định (3.600 B / 2 lần)",
                         style: .outline,
+                        isBusy: store.isActionBusy("rst_wf_b") || store.isActionBusy("rst_wf_t"),
                         fullWidth: true
                     ) {
                         bytesText = "3600"
@@ -747,8 +772,18 @@ struct Settings04WorkflowView: View {
             .padding(14)
         }
         .background(BridgeTheme.bgShell)
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("4. Quy trình")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Xong") {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                }
+                .font(.system(size: 14, weight: .semibold))
+            }
+        }
         .onAppear {
             bytesText = String(store.state.settings.evidence_handover_max_bytes)
             thresholdVal = store.state.settings.reassessment_failure_threshold
@@ -772,7 +807,7 @@ struct Settings05ArtifactsView: View {
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(BridgeTheme.textPrimary)
 
-                    HStack {
+                    HStack(spacing: 8) {
                         Text("Thư mục mặc định:")
                             .font(.system(size: 13))
                         TextField(".bridge", text: $folderInput)
@@ -783,12 +818,14 @@ struct Settings05ArtifactsView: View {
                             .background(BridgeTheme.bgSubtle)
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .onSubmit {
-                                store.dispatchCommand(
-                                    busyKey: "set_br_folder",
-                                    action: "update_app_setting",
-                                    payload: ["key": .string("bridge_docs_folder"), "value": .string(folderInput)]
-                                )
+                                saveBridgeFolder()
                             }
+                        Button(store.isActionBusy("set_br_folder") ? "..." : "Lưu") {
+                            saveBridgeFolder()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(store.isActionBusy("set_br_folder"))
                     }
                     Text("plans/ · reports/ · notes/ · INDEX.md (\(cfg.exported_plans_count) hồ sơ kế hoạch)")
                         .font(.system(size: 12))
@@ -863,11 +900,24 @@ struct Settings05ArtifactsView: View {
             .padding(14)
         }
         .background(BridgeTheme.bgShell)
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("5. Thành phẩm (.bridge)")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             folderInput = cfg.bridge_docs_folder
         }
+    }
+
+    private func saveBridgeFolder() {
+        let trimmed = folderInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        store.dispatchCommand(
+            busyKey: "set_br_folder",
+            action: "update_app_setting",
+            payload: ["key": .string("bridge_docs_folder"), "value": .string(trimmed)],
+            successToast: "Đã lưu thư mục thành phẩm '\(trimmed)'!"
+        )
     }
 }
 
@@ -1001,11 +1051,12 @@ struct Settings07ExecutionView: View {
                                     commitBudget(b.key)
                                 }
 
-                                Button("Lưu") {
+                                Button(store.isActionBusy("bcap_\(b.key)") ? "..." : "Lưu") {
                                     commitBudget(b.key)
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
+                                .disabled(store.isActionBusy("bcap_\(b.key)"))
                             }
 
                             GeometryReader { geo in
@@ -1054,8 +1105,18 @@ struct Settings07ExecutionView: View {
             .padding(14)
         }
         .background(BridgeTheme.bgShell)
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("7. Thực thi & Ngân sách")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Xong") {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                }
+                .font(.system(size: 14, weight: .semibold))
+            }
+        }
     }
 
     private func commitBudget(_ key: String) {
@@ -1269,8 +1330,18 @@ struct Settings09AdvancedView: View {
             .padding(14)
         }
         .background(BridgeTheme.bgShell)
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("9. Nâng cao & Khóa cứng")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Xong") {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                }
+                .font(.system(size: 14, weight: .semibold))
+            }
+        }
         .onAppear {
             journalRowsInput = String(cfg.max_retained_journal_rows)
         }

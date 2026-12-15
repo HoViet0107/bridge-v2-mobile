@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import SwiftUI
 import UIKit
 
@@ -27,7 +28,9 @@ final class MobileSyncStore: ObservableObject {
     @Published private(set) var endpoint: PairedEndpointConfig?
     @Published private(set) var state: MobileSyncStateDto
     @Published private(set) var lastSeqId: UInt64 = 0
+    @Published private(set) var serverBootId: String = ""
     @Published private(set) var connectionBadge: ConnectionBadgeState = .unpaired
+    @Published private(set) var provisioningStatus: ProvisioningExpiryHelper.ProvisioningStatus?
 
     // Universal `< 16ms` Busy-Lock & Toast Feedback
     @Published private(set) var busyActionKeys: Set<String> = []
@@ -38,7 +41,7 @@ final class MobileSyncStore: ObservableObject {
     // Per-Channel Draft Preservation (Never leaks drafts across channels!)
     private var draftsByChannel: [String: String] = [:]
 
-    // WebSocket + 60fps Frame Coalescing Internals
+    // WebSocket + 60fps Frame Coalescing + Exponential Backoff + Network Path Monitor Internals
     private var wsTask: URLSessionWebSocketTask?
     private var wsLoopTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
@@ -47,6 +50,10 @@ final class MobileSyncStore: ObservableObject {
     private var pendingCoalescedSeq: UInt64 = 0
     private var coalesceFlushScheduled: Bool = false
     private var toastDismissTask: Task<Void, Never>?
+    private var reconnectAttempt: Int = 0
+    private var pathMonitor: NWPathMonitor?
+    private let pathMonitorQueue = DispatchQueue(label: "com.bridgev2.mobile.nwpath")
+    private var lastSatisfiedInterfaceSummary: String = ""
 
     private let urlSession: URLSession = {
         let cfg = URLSessionConfiguration.default
@@ -61,7 +68,9 @@ final class MobileSyncStore: ObservableObject {
         self.endpoint = cachedEndpoint
         self.state = .empty
         self.lastSeqId = 0
+        self.serverBootId = cachedEndpoint?.serverBootId ?? ""
         self.connectionBadge = cachedEndpoint == nil ? .unpaired : .connecting
+        self.provisioningStatus = ProvisioningExpiryHelper.inspectBundleProvisioning()
 
         // Non-blocking background disk cache hydration (`M-AUD-12` — 0ms `@MainActor` startup stall!)
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -70,13 +79,39 @@ final class MobileSyncStore: ObservableObject {
                     guard let self, self.lastSeqId == 0 else { return }
                     self.state = cachedState
                     self.lastSeqId = cachedState.seq_id
+                    if self.serverBootId.isEmpty && !cachedState.server_boot_id.isEmpty {
+                        self.serverBootId = cachedState.server_boot_id
+                    }
                 }
             }
         }
 
+        startNetworkPathMonitor()
         if cachedEndpoint != nil {
             connectAndCatchUp()
         }
+    }
+
+    private func startNetworkPathMonitor() {
+        let monitor = NWPathMonitor()
+        self.pathMonitor = monitor
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            let summary = path.availableInterfaces.map { "\($0.type):\($0.name)" }.joined(separator: ",")
+            Task { @MainActor [weak self] in
+                guard let self, self.endpoint != nil else { return }
+                let changed = !self.lastSatisfiedInterfaceSummary.isEmpty && self.lastSatisfiedInterfaceSummary != summary
+                self.lastSatisfiedInterfaceSummary = summary
+                if changed || self.wsTask == nil || self.wsTask?.state != .running {
+                    self.reconnectAttempt = 0
+                    await self.fetchDeltaCatchUp()
+                    if self.wsTask == nil || self.wsTask?.state != .running {
+                        self.startWebSocketStream()
+                    }
+                }
+            }
+        }
+        monitor.start(queue: pathMonitorQueue)
     }
 
     // MARK: - Per-Channel Draft Isolation
@@ -140,7 +175,9 @@ final class MobileSyncStore: ObservableObject {
     // MARK: - ScenePhase Foreground Resume (`< 150ms` `last_seq_id` Catch-Up)
 
     func onSceneBecameActive() {
+        provisioningStatus = ProvisioningExpiryHelper.inspectBundleProvisioning()
         guard endpoint != nil else { return }
+        reconnectAttempt = 0
         Task {
             await fetchDeltaCatchUp()
             if wsTask == nil || wsTask?.state != .running {
@@ -247,7 +284,8 @@ final class MobileSyncStore: ObservableObject {
             deviceId: handshake.device_id ?? UUID().uuidString,
             pcName: handshake.pc_name ?? "Windows PC",
             ntfyServer: handshake.ntfy_server ?? "https://ntfy.sh",
-            ntfyTopic: handshake.ntfy_topic ?? ""
+            ntfyTopic: handshake.ntfy_topic ?? "",
+            serverBootId: handshake.server_boot_id
         )
         let kcStatus = KeychainHelper.saveEndpoint(cfg)
         guard kcStatus == errSecSuccess else {
@@ -256,7 +294,8 @@ final class MobileSyncStore: ObservableObject {
         }
 
         self.endpoint = cfg
-        self.connectionBadge = .connected(latencyMs: latency)
+        self.reconnectAttempt = 0
+        self.resetSeqTrackingForFreshBoot(newBootId: handshake.server_boot_id)
         Haptics.notifySuccess()
         showPairingSheet = false
 
@@ -264,15 +303,23 @@ final class MobileSyncStore: ObservableObject {
         do {
             let wrapped = try JSONDecoder().decode(PairStateWrapperDto.self, from: data)
             if let initialState = wrapped.state {
-                enqueueCoalescedState(initialState, seqId: handshake.seq_id ?? initialState.seq_id)
+                let accepted = enqueueCoalescedState(
+                    initialState,
+                    seqId: handshake.seq_id ?? initialState.seq_id,
+                    serverBootId: handshake.server_boot_id ?? initialState.server_boot_id,
+                    forceAccept: true
+                )
+                if accepted {
+                    self.connectionBadge = .connected(latencyMs: latency)
+                }
                 showToast("Đã ghép đôi bảo mật với \(cfg.pcName) qua Tailscale!", tone: "green")
             } else {
                 showToast("Đã ghép đôi với \(cfg.pcName). Đang đồng bộ trạng thái ban đầu...", tone: "blue")
-                await fetchDeltaCatchUp()
+                await fetchDeltaCatchUp(forceFull: true)
             }
         } catch {
             showToast("Đã lưu phiên ghép đôi, nhưng lỗi giải mã state (\(describeDecodingError(error))). Đang đồng bộ lại qua /sync...", tone: "amber")
-            await fetchDeltaCatchUp()
+            await fetchDeltaCatchUp(forceFull: true)
         }
 
         startWebSocketStream()
@@ -313,27 +360,63 @@ final class MobileSyncStore: ObservableObject {
         endpoint = nil
         connectionBadge = .unpaired
         lastSeqId = 0
+        pendingCoalescedSeq = 0
+        pendingCoalescedState = nil
+        serverBootId = ""
+        reconnectAttempt = 0
         state = .empty
         Task { await LocalSnapshotCache.shared.clear() }
         showToast("Đã ngắt ghép đôi thiết bị iPhone này.", tone: "amber")
     }
 
-    // MARK: - Connection, Catch-Up & RFC 6455 WebSocket Loop
+    private func resetSeqTrackingForFreshBoot(newBootId: String?) {
+        lastSeqId = 0
+        pendingCoalescedSeq = 0
+        pendingCoalescedState = nil
+        if let bid = newBootId, !bid.isEmpty {
+            serverBootId = bid
+            if var ep = endpoint, ep.serverBootId != bid {
+                ep.serverBootId = bid
+                endpoint = ep
+                KeychainHelper.saveEndpoint(ep)
+            }
+        }
+    }
+
+    // MARK: - Connection, Catch-Up, Pull-to-Refresh & RFC 6455 WebSocket Loop
 
     func connectAndCatchUp() {
         guard endpoint != nil else {
             connectionBadge = .unpaired
             return
         }
+        reconnectAttempt = 0
         Task {
             await fetchDeltaCatchUp()
             startWebSocketStream()
         }
     }
 
-    func fetchDeltaCatchUp() async {
-        guard let ep = endpoint,
-              let url = URL(string: "\(ep.httpBaseURL)/api/v1/sync?since_seq=\(lastSeqId)") else {
+    /// Invoked by `.refreshable` pull-to-refresh on all 5 tabs and tapping the top `● PC · seq #...` pill.
+    /// Forces a clean authoritative `since_seq=0&force=1` full snapshot fetch from the Windows PC and heals WebSocket if needed.
+    func forceFullRefresh() async {
+        guard endpoint != nil else {
+            showPairingSheet = true
+            return
+        }
+        reconnectAttempt = 0
+        await fetchDeltaCatchUp(forceFull: true)
+        if wsTask == nil || wsTask?.state != .running {
+            startWebSocketStream()
+        }
+    }
+
+    func fetchDeltaCatchUp(forceFull: Bool = false) async {
+        guard let ep = endpoint else { return }
+        let querySeq: UInt64 = forceFull ? 0 : lastSeqId
+        let encodedBoot = serverBootId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let forceFlag = forceFull ? "&force=1" : ""
+        guard let url = URL(string: "\(ep.httpBaseURL)/api/v1/sync?since_seq=\(querySeq)&boot_id=\(encodedBoot)\(forceFlag)") else {
             return
         }
         var req = URLRequest(url: url)
@@ -355,13 +438,40 @@ final class MobileSyncStore: ObservableObject {
                 try JSONDecoder().decode(SyncEnvelopeDto.self, from: data)
             }.value
 
-            connectionBadge = .connected(latencyMs: latency)
+            let incomingBoot = decoded.server_boot_id ?? decoded.state?.server_boot_id ?? ""
+            let bootChanged = !incomingBoot.isEmpty && !serverBootId.isEmpty && incomingBoot != serverBootId
+            let shouldForceAccept = forceFull
+                || (decoded.full_resync == true)
+                || bootChanged
+                || (decoded.seq_id < lastSeqId && decoded.state != nil)
+
+            var stateAccepted = false
             if let newState = decoded.state {
-                enqueueCoalescedState(newState, seqId: decoded.seq_id)
-            } else if decoded.seq_id > lastSeqId {
-                lastSeqId = decoded.seq_id
+                stateAccepted = enqueueCoalescedState(
+                    newState,
+                    seqId: decoded.seq_id,
+                    serverBootId: incomingBoot,
+                    forceAccept: shouldForceAccept
+                )
+            } else if decoded.up_to_date == true {
+                if !incomingBoot.isEmpty && serverBootId != incomingBoot {
+                    resetSeqTrackingForFreshBoot(newBootId: incomingBoot)
+                }
+                if decoded.seq_id >= lastSeqId {
+                    lastSeqId = decoded.seq_id
+                    stateAccepted = true
+                }
+            }
+
+            if stateAccepted {
+                reconnectAttempt = 0
+                connectionBadge = .connected(latencyMs: latency)
+            } else if !forceFull {
+                // Defensive recovery: if an envelope was neither up_to_date nor accepted, immediately request full resync!
+                await fetchDeltaCatchUp(forceFull: true)
             }
         } catch let decErr as DecodingError {
+            connectionBadge = .reconnecting(reason: "Lỗi giải mã dữ liệu đồng bộ")
             showToast("Lỗi giải mã /sync: \(describeDecodingError(decErr))", tone: "amber")
         } catch let urlErr as URLError {
             if case .unpaired = connectionBadge { return }
@@ -376,11 +486,21 @@ final class MobileSyncStore: ObservableObject {
         }
     }
 
+    private func nextReconnectDelayNanoseconds() -> UInt64 {
+        let scheduleMs: [UInt64] = [1_200, 2_400, 5_000, 10_000]
+        let idx = min(reconnectAttempt, scheduleMs.count - 1)
+        reconnectAttempt = min(reconnectAttempt + 1, scheduleMs.count)
+        let baseMs = scheduleMs[idx]
+        let jitterMs = UInt64(Int.random(in: 0...350))
+        return (baseMs + jitterMs) * 1_000_000
+    }
+
     private func startWebSocketStream() {
         stopWebSocketStream()
         guard let ep = endpoint else { return }
         let encodedToken = ep.token.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ep.token
-        guard let wsURL = URL(string: "\(ep.wsBaseURL)/api/v1/ws?token=\(encodedToken)&since_seq=\(lastSeqId)") else {
+        let encodedBoot = serverBootId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        guard let wsURL = URL(string: "\(ep.wsBaseURL)/api/v1/ws?token=\(encodedToken)&since_seq=\(lastSeqId)&boot_id=\(encodedBoot)") else {
             return
         }
         var req = URLRequest(url: wsURL)
@@ -408,13 +528,15 @@ final class MobileSyncStore: ObservableObject {
                         if let env = try? await Task.detached(priority: .userInitiated, operation: {
                             try JSONDecoder().decode(SyncEnvelopeDto.self, from: data)
                         }).value {
+                            self.reconnectAttempt = 0
                             self.handleIncomingEnvelope(env)
                         }
                     }
                 } catch {
                     if Task.isCancelled { break }
                     self.connectionBadge = .reconnecting(reason: "Đang tự kết nối lại...")
-                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                    let delayNs = self.nextReconnectDelayNanoseconds()
+                    try? await Task.sleep(nanoseconds: delayNs)
                     if !Task.isCancelled && self.endpoint != nil {
                         await self.fetchDeltaCatchUp()
                         self.startWebSocketStream()
@@ -433,7 +555,8 @@ final class MobileSyncStore: ObservableObject {
                     guard err == nil else { return }
                     let ms = max(1, Int(Date().timeIntervalSince(t0) * 1000))
                     Task { @MainActor in
-                        self?.connectionBadge = .connected(latencyMs: ms)
+                        guard let self, self.lastSeqId > 0 else { return }
+                        self.connectionBadge = .connected(latencyMs: ms)
                     }
                 }
             }
@@ -450,8 +573,15 @@ final class MobileSyncStore: ObservableObject {
     }
 
     private func handleIncomingEnvelope(_ env: SyncEnvelopeDto) {
+        let incomingBoot = env.server_boot_id ?? env.state?.server_boot_id ?? ""
+        let bootChanged = !incomingBoot.isEmpty && !serverBootId.isEmpty && incomingBoot != serverBootId
+        let shouldForce = (env.full_resync == true)
+            || bootChanged
+            || (env.seq_id < lastSeqId && env.state != nil)
+
+        let baselineSeq: UInt64 = shouldForce ? 0 : lastSeqId
         if let events = env.events,
-           let latestNotif = events.last(where: { $0.seq_id > lastSeqId && ($0.notification != nil || $0.kind == "notification") }) {
+           let latestNotif = events.last(where: { $0.seq_id > baselineSeq && ($0.notification != nil || $0.kind == "notification") }) {
             Haptics.tapLight()
             let title = latestNotif.notification?.title ?? latestNotif.title
             let body = latestNotif.notification?.body ?? latestNotif.body
@@ -462,20 +592,69 @@ final class MobileSyncStore: ObservableObject {
             }
         }
         if let newState = env.state {
-            enqueueCoalescedState(newState, seqId: env.seq_id)
-        } else if env.seq_id > lastSeqId {
-            lastSeqId = env.seq_id
+            if enqueueCoalescedState(newState, seqId: env.seq_id, serverBootId: incomingBoot, forceAccept: shouldForce) {
+                if case .connected = connectionBadge {
+                    // keep current latency badge
+                } else {
+                    connectionBadge = .connected(latencyMs: 12)
+                }
+            }
+        } else if env.up_to_date == true {
+            if !incomingBoot.isEmpty && serverBootId != incomingBoot {
+                resetSeqTrackingForFreshBoot(newBootId: incomingBoot)
+            }
+            if env.seq_id >= lastSeqId {
+                lastSeqId = env.seq_id
+            }
+            if case .connected = connectionBadge {
+            } else {
+                connectionBadge = .connected(latencyMs: 12)
+            }
         }
     }
 
-    // MARK: - Stage 4B 60fps (`16ms`) Frame Coalescer
+    // MARK: - Stage 4B + M3 60fps (`16ms`) Frame Coalescer with PC Restart Boot-ID Immunity
 
-    private func enqueueCoalescedState(_ newState: MobileSyncStateDto, seqId: UInt64) {
-        guard seqId >= pendingCoalescedSeq && seqId >= lastSeqId else { return }
+    @discardableResult
+    private func enqueueCoalescedState(
+        _ newState: MobileSyncStateDto,
+        seqId: UInt64,
+        serverBootId incomingBootId: String? = nil,
+        forceAccept: Bool = false
+    ) -> Bool {
+        let resolvedBoot = (incomingBootId?.isEmpty == false) ? incomingBootId! : newState.server_boot_id
+        let bootChanged = !resolvedBoot.isEmpty && !self.serverBootId.isEmpty && resolvedBoot != self.serverBootId
+
+        if forceAccept || bootChanged {
+            resetSeqTrackingForFreshBoot(newBootId: resolvedBoot.isEmpty ? nil : resolvedBoot)
+        } else if !resolvedBoot.isEmpty && self.serverBootId.isEmpty {
+            self.serverBootId = resolvedBoot
+            if var ep = self.endpoint {
+                ep.serverBootId = resolvedBoot
+                self.endpoint = ep
+                KeychainHelper.saveEndpoint(ep)
+            }
+        }
+
+        if !forceAccept && !bootChanged {
+            guard seqId >= pendingCoalescedSeq && seqId >= lastSeqId else { return false }
+        }
+
+        let targetSeq = max(seqId, newState.seq_id)
         pendingCoalescedState = newState
-        pendingCoalescedSeq = max(seqId, newState.seq_id)
+        pendingCoalescedSeq = targetSeq
 
-        guard !coalesceFlushScheduled else { return }
+        if forceAccept || bootChanged {
+            // Apply immediately on `@MainActor` so Read-Your-Writes (e.g. Approve Plan -> switch to Tab 1) sees the new Task in 0ms!
+            self.state = newState
+            self.lastSeqId = max(self.lastSeqId, targetSeq)
+            self.pendingCoalescedState = nil
+            mirrorEndpointMetadata(from: newState, bootId: resolvedBoot)
+            Task { await LocalSnapshotCache.shared.persist(newState) }
+            return true
+        }
+
+        guard !coalesceFlushScheduled else { return true }
         coalesceFlushScheduled = true
 
         Task { @MainActor [weak self] in
@@ -486,16 +665,28 @@ final class MobileSyncStore: ObservableObject {
                 self.pendingCoalescedState = nil
                 self.state = latest
                 self.lastSeqId = max(self.lastSeqId, self.pendingCoalescedSeq)
-                // Mirror endpoint ntfy metadata if updated on PC
-                if var ep = self.endpoint,
-                   (!latest.settings.mobile_ntfy_topic.isEmpty && ep.ntfyTopic != latest.settings.mobile_ntfy_topic) {
-                    ep.ntfyTopic = latest.settings.mobile_ntfy_topic
-                    ep.ntfyServer = latest.settings.mobile_ntfy_server
-                    self.endpoint = ep
-                    KeychainHelper.saveEndpoint(ep)
-                }
+                self.mirrorEndpointMetadata(from: latest, bootId: latest.server_boot_id)
                 Task { await LocalSnapshotCache.shared.persist(latest) }
             }
+        }
+        return true
+    }
+
+    private func mirrorEndpointMetadata(from latest: MobileSyncStateDto, bootId: String) {
+        guard var ep = self.endpoint else { return }
+        var changed = false
+        if !latest.settings.mobile_ntfy_topic.isEmpty && ep.ntfyTopic != latest.settings.mobile_ntfy_topic {
+            ep.ntfyTopic = latest.settings.mobile_ntfy_topic
+            ep.ntfyServer = latest.settings.mobile_ntfy_server
+            changed = true
+        }
+        if !bootId.isEmpty && ep.serverBootId != bootId {
+            ep.serverBootId = bootId
+            changed = true
+        }
+        if changed {
+            self.endpoint = ep
+            KeychainHelper.saveEndpoint(ep)
         }
     }
 
@@ -515,19 +706,32 @@ final class MobileSyncStore: ObservableObject {
         }
         guard !busyActionKeys.contains(busyKey) else { return }
 
-        // Latch `< 16ms` busy state immediately on `@MainActor`
+        // Latch `< 16ms` busy state immediately on `@MainActor` + request ~30s iOS background execution window
+        // so locking the iPhone screen right after tapping Send/Approve still completes the HTTP command!
         busyActionKeys.insert(busyKey)
         let actionId = UUID().uuidString
+        var bgTaskId: UIBackgroundTaskIdentifier = .invalid
+        bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "BridgeCommand-\(action)") {
+            if bgTaskId != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTaskId)
+                bgTaskId = .invalid
+            }
+        }
 
         let task = Task { @MainActor [weak self] in
             defer {
                 self?.busyActionKeys.remove(busyKey)
                 self?.activeCommandTasks.removeValue(forKey: busyKey)
+                if bgTaskId != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgTaskId)
+                    bgTaskId = .invalid
+                }
             }
             guard let self, let url = URL(string: "\(ep.httpBaseURL)/api/v1/command") else { return }
 
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
+            req.timeoutInterval = action == "approve_plan" ? 20 : 15
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue("Bearer \(ep.token)", forHTTPHeaderField: "Authorization")
 
@@ -535,7 +739,9 @@ final class MobileSyncStore: ObservableObject {
             req.httpBody = try? JSONEncoder().encode(cmd)
 
             do {
+                let t0 = Date()
                 let (data, resp) = try await self.urlSession.data(for: req)
+                let latency = max(1, Int(Date().timeIntervalSince(t0) * 1000))
                 if Task.isCancelled { return }
                 if let http = resp as? HTTPURLResponse, http.statusCode == 401 {
                     self.unpairLocalDevice()
@@ -548,7 +754,15 @@ final class MobileSyncStore: ObservableObject {
 
                 if decoded.ok {
                     if let updatedState = decoded.state {
-                        self.enqueueCoalescedState(updatedState, seqId: decoded.seq_id ?? updatedState.seq_id)
+                        let accepted = self.enqueueCoalescedState(
+                            updatedState,
+                            seqId: decoded.seq_id ?? updatedState.seq_id,
+                            serverBootId: decoded.server_boot_id ?? updatedState.server_boot_id,
+                            forceAccept: true
+                        )
+                        if accepted {
+                            self.connectionBadge = .connected(latencyMs: latency)
+                        }
                     } else {
                         await self.fetchDeltaCatchUp()
                     }

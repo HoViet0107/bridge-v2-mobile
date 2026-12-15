@@ -37,6 +37,7 @@ struct PairedEndpointConfig: Codable, Equatable {
     var pcName: String
     var ntfyServer: String
     var ntfyTopic: String
+    var serverBootId: String?
 
     var httpBaseURL: String {
         "http://\(host):\(port)"
@@ -56,6 +57,7 @@ struct PairHandshakeDto: Codable {
     var token: String?
     var device_id: String?
     var pc_name: String?
+    var server_boot_id: String?
     var tailscale_ip: String?
     var port: Int?
     var ntfy_server: String?
@@ -105,6 +107,7 @@ struct PairResponseDto: Codable {
     var token: String?
     var device_id: String?
     var pc_name: String?
+    var server_boot_id: String?
     var tailscale_ip: String?
     var port: Int?
     var ntfy_server: String?
@@ -116,6 +119,7 @@ struct PairResponseDto: Codable {
 struct SyncEnvelopeDto: Codable {
     var ok: Bool?
     var type: String?
+    var server_boot_id: String?
     var up_to_date: Bool?
     var full_resync: Bool?
     var seq_id: UInt64
@@ -195,6 +199,7 @@ struct CommandResponseDto: Codable {
     var client_action_id: String?
     var message: String?
     var error: String?
+    var server_boot_id: String?
     var seq_id: UInt64?
     var artifact_content_md: String?
     var data: [String: JSONValue]?
@@ -214,7 +219,10 @@ struct CommandResponseDto: Codable {
 enum JSONValue: Codable, Equatable {
     case string(String)
     case int(Int)
+    case double(Double)
     case bool(Bool)
+    case array([JSONValue])
+    case object([String: JSONValue])
     case null
 
     init(from decoder: Decoder) throws {
@@ -225,8 +233,14 @@ enum JSONValue: Codable, Equatable {
             self = .bool(b)
         } else if let i = try? c.decode(Int.self) {
             self = .int(i)
+        } else if let d = try? c.decode(Double.self) {
+            self = .double(d)
         } else if let s = try? c.decode(String.self) {
             self = .string(s)
+        } else if let arr = try? c.decode([JSONValue].self) {
+            self = .array(arr)
+        } else if let obj = try? c.decode([String: JSONValue].self) {
+            self = .object(obj)
         } else {
             self = .null
         }
@@ -237,7 +251,10 @@ enum JSONValue: Codable, Equatable {
         switch self {
         case .string(let s): try c.encode(s)
         case .int(let i): try c.encode(i)
+        case .double(let d): try c.encode(d)
         case .bool(let b): try c.encode(b)
+        case .array(let arr): try c.encode(arr)
+        case .object(let obj): try c.encode(obj)
         case .null: try c.encodeNil()
         }
     }
@@ -246,6 +263,7 @@ enum JSONValue: Codable, Equatable {
 // MARK: - Complete Authoritative Bridge V2 State Projection (`1:1` with Windows PC)
 
 struct MobileSyncStateDto: Codable, Equatable {
+    var server_boot_id: String
     var seq_id: UInt64
     var server_time_ms: Int64
     var pc_name: String
@@ -264,7 +282,72 @@ struct MobileSyncStateDto: Codable, Equatable {
     var artifacts: [MobileArtifactDto]
     var settings: MobileSettingsDto
 
+    init(
+        server_boot_id: String = "",
+        seq_id: UInt64,
+        server_time_ms: Int64,
+        pc_name: String,
+        language: String,
+        active_project_id: String,
+        active_project_name: String,
+        active_workspace_path: String,
+        projects: [MobileProjectDto],
+        quotas: MobileQuotasDto,
+        group_messages: [MobileChatMessageDto],
+        slots: [MobileSlotDto],
+        discovered_sessions: MobileDiscoveredSessionsDto,
+        workflows: MobileWorkflowsDto,
+        governance: MobileGovernanceDto,
+        budgets: [MobileBudgetDto],
+        artifacts: [MobileArtifactDto],
+        settings: MobileSettingsDto
+    ) {
+        self.server_boot_id = server_boot_id
+        self.seq_id = seq_id
+        self.server_time_ms = server_time_ms
+        self.pc_name = pc_name
+        self.language = language
+        self.active_project_id = active_project_id
+        self.active_project_name = active_project_name
+        self.active_workspace_path = active_workspace_path
+        self.projects = projects
+        self.quotas = quotas
+        self.group_messages = group_messages
+        self.slots = slots
+        self.discovered_sessions = discovered_sessions
+        self.workflows = workflows
+        self.governance = governance
+        self.budgets = budgets
+        self.artifacts = artifacts
+        self.settings = settings
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.server_boot_id = (try? c.decode(String.self, forKey: .server_boot_id)) ?? ""
+        self.seq_id = (try? c.decode(UInt64.self, forKey: .seq_id)) ?? 0
+        self.server_time_ms = (try? c.decode(Int64.self, forKey: .server_time_ms)) ?? 0
+        self.pc_name = (try? c.decode(String.self, forKey: .pc_name)) ?? "Windows PC"
+        self.language = (try? c.decode(String.self, forKey: .language)) ?? "vi"
+        self.active_project_id = (try? c.decode(String.self, forKey: .active_project_id)) ?? ""
+        self.active_project_name = (try? c.decode(String.self, forKey: .active_project_name)) ?? ""
+        self.active_workspace_path = (try? c.decode(String.self, forKey: .active_workspace_path)) ?? ""
+        self.projects = (try? c.decode([MobileProjectDto].self, forKey: .projects)) ?? []
+        self.quotas = (try? c.decode(MobileQuotasDto.self, forKey: .quotas)) ?? MobileSyncStateDto.empty.quotas
+        self.group_messages = (try? c.decode([MobileChatMessageDto].self, forKey: .group_messages)) ?? []
+        self.slots = (try? c.decode([MobileSlotDto].self, forKey: .slots)) ?? []
+        self.discovered_sessions = (try? c.decode(MobileDiscoveredSessionsDto.self, forKey: .discovered_sessions))
+            ?? MobileDiscoveredSessionsDto(codex_sessions: [], agy_sessions: [], favorites: [])
+        self.workflows = (try? c.decode(MobileWorkflowsDto.self, forKey: .workflows)) ?? MobileWorkflowsDto.empty
+        self.governance = (try? c.decode(MobileGovernanceDto.self, forKey: .governance))
+            ?? MobileGovernanceDto(rules: [], approvals: [], ownerships: [])
+        self.budgets = (try? c.decode([MobileBudgetDto].self, forKey: .budgets)) ?? []
+        self.artifacts = (try? c.decode([MobileArtifactDto].self, forKey: .artifacts)) ?? []
+        self.settings = (try? c.decode(MobileSettingsDto.self, forKey: .settings)) ?? MobileSettingsDto.empty
+    }
+
     static let empty = MobileSyncStateDto(
+        server_boot_id: "",
         seq_id: 0,
         server_time_ms: 0,
         pc_name: "Chưa kết nối PC",
@@ -325,6 +408,23 @@ struct MobilePlanCardDto: Codable, Equatable {
     var validation_warning: String
     var linked_task_id: String
     var is_approving: Bool
+    var raw_plan_markdown: String
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.plan_uid = (try? c.decode(String.self, forKey: .plan_uid)) ?? ""
+        self.title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        self.objective = (try? c.decode(String.self, forKey: .objective)) ?? ""
+        self.target_paths = (try? c.decode([String].self, forKey: .target_paths)) ?? []
+        self.executor_slot = (try? c.decode(String.self, forKey: .executor_slot)) ?? "neon"
+        self.verifier_slot = (try? c.decode(String.self, forKey: .verifier_slot)) ?? "carbon"
+        self.steps_summary = (try? c.decode([String].self, forKey: .steps_summary)) ?? []
+        self.is_valid = (try? c.decode(Bool.self, forKey: .is_valid)) ?? true
+        self.validation_warning = (try? c.decode(String.self, forKey: .validation_warning)) ?? ""
+        self.linked_task_id = (try? c.decode(String.self, forKey: .linked_task_id)) ?? ""
+        self.is_approving = (try? c.decode(Bool.self, forKey: .is_approving)) ?? false
+        self.raw_plan_markdown = (try? c.decode(String.self, forKey: .raw_plan_markdown)) ?? ""
+    }
 }
 
 struct MobileChatMessageDto: Codable, Equatable, Identifiable {
@@ -339,6 +439,7 @@ struct MobileChatMessageDto: Codable, Equatable, Identifiable {
     var body: String
     var translated_vi: String
     var is_translating: Bool
+    var translation_error: String
     var status: String
     var status_text: String
     var streaming: Bool
@@ -347,8 +448,10 @@ struct MobileChatMessageDto: Codable, Equatable, Identifiable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decode(UInt64.self, forKey: .id)) ?? 0
-        let uid = (try? c.decode(String.self, forKey: .message_uid)) ?? UUID().uuidString
+        let decodedId = (try? c.decode(UInt64.self, forKey: .id)) ?? 0
+        self.id = decodedId
+        let rawUid = (try? c.decode(String.self, forKey: .message_uid)) ?? ""
+        let uid = rawUid.isEmpty ? "\(decodedId)" : rawUid
         let sid = (try? c.decode(String.self, forKey: .slot_id)) ?? "codex"
         self.message_uid = uid
         self.slot_id = sid
@@ -360,6 +463,7 @@ struct MobileChatMessageDto: Codable, Equatable, Identifiable {
         self.body = (try? c.decode(String.self, forKey: .body)) ?? ""
         self.translated_vi = (try? c.decode(String.self, forKey: .translated_vi)) ?? ""
         self.is_translating = (try? c.decode(Bool.self, forKey: .is_translating)) ?? false
+        self.translation_error = (try? c.decode(String.self, forKey: .translation_error)) ?? ""
         self.status = (try? c.decode(String.self, forKey: .status)) ?? "completed"
         self.status_text = (try? c.decode(String.self, forKey: .status_text)) ?? ""
         self.streaming = (try? c.decode(Bool.self, forKey: .streaming)) ?? false
@@ -442,6 +546,50 @@ struct MobileDiscoveredSessionsDto: Codable, Equatable {
     var favorites: [MobileSessionItemDto]
 }
 
+struct MobileBannerActionDto: Codable, Equatable, Identifiable {
+    var id: String
+    var label: String
+    var busy_label: String
+    var style: String
+    var command: String
+    var payload: [String: JSONValue]
+    var confirm_prompt: String?
+    var navigate_tab: Int?
+    var enabled: Bool
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decode(String.self, forKey: .id)) ?? UUID().uuidString
+        self.label = (try? c.decode(String.self, forKey: .label)) ?? ""
+        self.busy_label = (try? c.decode(String.self, forKey: .busy_label)) ?? "Đang xử lý..."
+        self.style = (try? c.decode(String.self, forKey: .style)) ?? "primary"
+        self.command = (try? c.decode(String.self, forKey: .command)) ?? ""
+        self.payload = (try? c.decode([String: JSONValue].self, forKey: .payload)) ?? [:]
+        self.confirm_prompt = try? c.decodeIfPresent(String.self, forKey: .confirm_prompt)
+        self.navigate_tab = try? c.decodeIfPresent(Int.self, forKey: .navigate_tab)
+        self.enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? true
+    }
+}
+
+struct MobileBannerDto: Codable, Equatable {
+    var kind: String
+    var tone: String
+    var icon: String
+    var title: String
+    var body: String
+    var actions: [MobileBannerActionDto]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.kind = (try? c.decode(String.self, forKey: .kind)) ?? "info"
+        self.tone = (try? c.decode(String.self, forKey: .tone)) ?? "blue"
+        self.icon = (try? c.decode(String.self, forKey: .icon)) ?? "info.circle.fill"
+        self.title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        self.body = (try? c.decode(String.self, forKey: .body)) ?? ""
+        self.actions = (try? c.decode([MobileBannerActionDto].self, forKey: .actions)) ?? []
+    }
+}
+
 struct MobileWorkflowsDto: Codable, Equatable {
     var control_state: String
     var control_label: String
@@ -462,6 +610,7 @@ struct MobileWorkflowsDto: Codable, Equatable {
     var total_steps: Int
     var banner_kind: String
     var banner_text: String
+    var banner: MobileBannerDto?
     var codex_connected_for_mediation: Bool
     var can_accept_existing_targets: Bool
     var can_fast_accept_verified: Bool
@@ -471,6 +620,101 @@ struct MobileWorkflowsDto: Codable, Equatable {
     var vcp_commit_summary: String
     var tasks: [MobileTaskSummaryDto]
     var active_task_steps: [MobileWorkflowStepDto]
+
+    init(
+        control_state: String,
+        control_label: String,
+        control_tone: String,
+        execution_mode: String,
+        execution_mode_label: String,
+        is_paused: Bool,
+        is_cancelling: Bool,
+        action_busy: Bool,
+        action_busy_label: String,
+        can_run_primary: Bool,
+        run_button_label: String,
+        active_task_id: String,
+        active_task_title: String,
+        active_task_state_label: String,
+        active_task_state_tone: String,
+        completed_steps: Int,
+        total_steps: Int,
+        banner_kind: String,
+        banner_text: String,
+        banner: MobileBannerDto? = nil,
+        codex_connected_for_mediation: Bool,
+        can_accept_existing_targets: Bool,
+        can_fast_accept_verified: Bool,
+        tech_accepted: Bool,
+        user_accepted: Bool,
+        can_vcp_commit: Bool,
+        vcp_commit_summary: String,
+        tasks: [MobileTaskSummaryDto],
+        active_task_steps: [MobileWorkflowStepDto]
+    ) {
+        self.control_state = control_state
+        self.control_label = control_label
+        self.control_tone = control_tone
+        self.execution_mode = execution_mode
+        self.execution_mode_label = execution_mode_label
+        self.is_paused = is_paused
+        self.is_cancelling = is_cancelling
+        self.action_busy = action_busy
+        self.action_busy_label = action_busy_label
+        self.can_run_primary = can_run_primary
+        self.run_button_label = run_button_label
+        self.active_task_id = active_task_id
+        self.active_task_title = active_task_title
+        self.active_task_state_label = active_task_state_label
+        self.active_task_state_tone = active_task_state_tone
+        self.completed_steps = completed_steps
+        self.total_steps = total_steps
+        self.banner_kind = banner_kind
+        self.banner_text = banner_text
+        self.banner = banner
+        self.codex_connected_for_mediation = codex_connected_for_mediation
+        self.can_accept_existing_targets = can_accept_existing_targets
+        self.can_fast_accept_verified = can_fast_accept_verified
+        self.tech_accepted = tech_accepted
+        self.user_accepted = user_accepted
+        self.can_vcp_commit = can_vcp_commit
+        self.vcp_commit_summary = vcp_commit_summary
+        self.tasks = tasks
+        self.active_task_steps = active_task_steps
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.control_state = (try? c.decode(String.self, forKey: .control_state)) ?? "idle"
+        self.control_label = (try? c.decode(String.self, forKey: .control_label)) ?? "SẴN SÀNG"
+        self.control_tone = (try? c.decode(String.self, forKey: .control_tone)) ?? "green"
+        self.execution_mode = (try? c.decode(String.self, forKey: .execution_mode)) ?? "manual"
+        self.execution_mode_label = (try? c.decode(String.self, forKey: .execution_mode_label)) ?? ""
+        self.is_paused = (try? c.decode(Bool.self, forKey: .is_paused)) ?? false
+        self.is_cancelling = (try? c.decode(Bool.self, forKey: .is_cancelling)) ?? false
+        self.action_busy = (try? c.decode(Bool.self, forKey: .action_busy)) ?? false
+        self.action_busy_label = (try? c.decode(String.self, forKey: .action_busy_label)) ?? ""
+        self.can_run_primary = (try? c.decode(Bool.self, forKey: .can_run_primary)) ?? false
+        self.run_button_label = (try? c.decode(String.self, forKey: .run_button_label)) ?? "▶ Chạy Bước"
+        self.active_task_id = (try? c.decode(String.self, forKey: .active_task_id)) ?? ""
+        self.active_task_title = (try? c.decode(String.self, forKey: .active_task_title)) ?? ""
+        self.active_task_state_label = (try? c.decode(String.self, forKey: .active_task_state_label)) ?? ""
+        self.active_task_state_tone = (try? c.decode(String.self, forKey: .active_task_state_tone)) ?? "gray"
+        self.completed_steps = (try? c.decode(Int.self, forKey: .completed_steps)) ?? 0
+        self.total_steps = (try? c.decode(Int.self, forKey: .total_steps)) ?? 0
+        self.banner_kind = (try? c.decode(String.self, forKey: .banner_kind)) ?? ""
+        self.banner_text = (try? c.decode(String.self, forKey: .banner_text)) ?? ""
+        self.banner = try? c.decodeIfPresent(MobileBannerDto.self, forKey: .banner)
+        self.codex_connected_for_mediation = (try? c.decode(Bool.self, forKey: .codex_connected_for_mediation)) ?? false
+        self.can_accept_existing_targets = (try? c.decode(Bool.self, forKey: .can_accept_existing_targets)) ?? false
+        self.can_fast_accept_verified = (try? c.decode(Bool.self, forKey: .can_fast_accept_verified)) ?? false
+        self.tech_accepted = (try? c.decode(Bool.self, forKey: .tech_accepted)) ?? false
+        self.user_accepted = (try? c.decode(Bool.self, forKey: .user_accepted)) ?? false
+        self.can_vcp_commit = (try? c.decode(Bool.self, forKey: .can_vcp_commit)) ?? false
+        self.vcp_commit_summary = (try? c.decode(String.self, forKey: .vcp_commit_summary)) ?? ""
+        self.tasks = (try? c.decode([MobileTaskSummaryDto].self, forKey: .tasks)) ?? []
+        self.active_task_steps = (try? c.decode([MobileWorkflowStepDto].self, forKey: .active_task_steps)) ?? []
+    }
 
     static let empty = MobileWorkflowsDto(
         control_state: "idle",
@@ -541,7 +785,10 @@ struct MobileWorkflowStepDto: Codable, Equatable, Identifiable {
     var evidence_text: String
     var evidence_key: String
     var translated_evidence_vi: String
+    var is_translating: Bool
+    var translation_error: String
     var prompt_text: String
+    var prompt_truncated: Bool
     var assembly_mode: String
     var can_retry: Bool
 
@@ -571,7 +818,10 @@ struct MobileWorkflowStepDto: Codable, Equatable, Identifiable {
         self.evidence_text = (try? c.decode(String.self, forKey: .evidence_text)) ?? ""
         self.evidence_key = (try? c.decode(String.self, forKey: .evidence_key)) ?? "ev:\(opId)"
         self.translated_evidence_vi = (try? c.decode(String.self, forKey: .translated_evidence_vi)) ?? ""
+        self.is_translating = (try? c.decode(Bool.self, forKey: .is_translating)) ?? false
+        self.translation_error = (try? c.decode(String.self, forKey: .translation_error)) ?? ""
         self.prompt_text = (try? c.decode(String.self, forKey: .prompt_text)) ?? ""
+        self.prompt_truncated = (try? c.decode(Bool.self, forKey: .prompt_truncated)) ?? false
         self.assembly_mode = (try? c.decode(String.self, forKey: .assembly_mode)) ?? "PAM01"
         self.can_retry = (try? c.decode(Bool.self, forKey: .can_retry)) ?? false
     }
@@ -644,6 +894,7 @@ struct MobileArtifactDto: Codable, Equatable, Identifiable {
     var translation_key: String
     var translated_vi: String
     var is_translating: Bool
+    var translation_error: String
     var updated_at: String
 
     var id: String { artifact_id }
@@ -665,6 +916,7 @@ struct MobileArtifactDto: Codable, Equatable, Identifiable {
         self.translation_key = (try? c.decode(String.self, forKey: .translation_key)) ?? "art:\(aid)"
         self.translated_vi = (try? c.decode(String.self, forKey: .translated_vi)) ?? ""
         self.is_translating = (try? c.decode(Bool.self, forKey: .is_translating)) ?? false
+        self.translation_error = (try? c.decode(String.self, forKey: .translation_error)) ?? ""
         self.updated_at = (try? c.decode(String.self, forKey: .updated_at)) ?? ""
     }
 }

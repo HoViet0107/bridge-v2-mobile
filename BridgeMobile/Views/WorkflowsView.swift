@@ -3,6 +3,7 @@ import SwiftUI
 struct WorkflowsView: View {
     @ObservedObject var store: MobileSyncStore
     @State private var inspectedStep: MobileWorkflowStepDto?
+    @State private var pendingConfirmedAction: MobileBannerActionDto?
 
     private var wf: MobileWorkflowsDto {
         store.state.workflows
@@ -62,6 +63,7 @@ struct WorkflowsView: View {
                                     .stroke(BridgeTheme.borderSubtle, lineWidth: 1)
                             )
                         }
+                        .disabled(primaryBusy || store.isActionBusy("select_task"))
 
                         // Status & Progress Pill
                         HStack(spacing: 8) {
@@ -129,6 +131,7 @@ struct WorkflowsView: View {
                                         .stroke(BridgeTheme.borderStrong, lineWidth: 1)
                                 )
                             }
+                            .disabled(primaryBusy || store.isActionBusy("wf_mode"))
 
                             Spacer(minLength: 2)
 
@@ -162,8 +165,10 @@ struct WorkflowsView: View {
                         }
                     }
 
-                    // Contextual Root-Cause / Permission / Fast-Accept / VCP Banner
-                    if !wf.banner_text.isEmpty {
+                    // Server-Driven Dynamic Root-Cause / Permission / Stop Banner (or legacy fallback)
+                    if let dynamicBanner = wf.banner {
+                        serverDrivenBannerCard(dynamicBanner, primaryBusy: primaryBusy)
+                    } else if !wf.banner_text.isEmpty {
                         contextualBannerCard(primaryBusy: primaryBusy)
                     }
 
@@ -207,14 +212,122 @@ struct WorkflowsView: View {
                 .padding(14)
             }
             .background(BridgeTheme.bgShell)
+            .refreshable {
+                await store.forceFullRefresh()
+            }
         }
         .sheet(item: $inspectedStep) { step in
-            // Live lookup so translations / gate updates reflect while sheet is open!
-            let liveStep = wf.active_task_steps.first(where: { $0.operation_id == step.operation_id }) ?? step
-            StepInspectorSheetView(store: store, step: liveStep)
+            StepInspectorSheetView(store: store, operationId: step.operation_id, initialStep: step)
                 .presentationDetents([.fraction(0.76), .large])
                 .presentationDragIndicator(.visible)
         }
+        .alert(
+            pendingConfirmedAction?.label ?? "Xác nhận thao tác",
+            isPresented: Binding(
+                get: { pendingConfirmedAction != nil },
+                set: { if !$0 { pendingConfirmedAction = nil } }
+            )
+        ) {
+            Button("Hủy", role: .cancel) {
+                pendingConfirmedAction = nil
+            }
+            Button("Xác nhận") {
+                if let act = pendingConfirmedAction {
+                    pendingConfirmedAction = nil
+                    executeBannerAction(act)
+                }
+            }
+        } message: {
+            Text(pendingConfirmedAction?.confirm_prompt ?? "")
+        }
+    }
+
+    private func executeBannerAction(_ act: MobileBannerActionDto) {
+        if let tab = act.navigate_tab, (0...4).contains(tab), act.command.isEmpty {
+            store.selectedTab = tab
+            return
+        }
+        guard !act.command.isEmpty else { return }
+        store.dispatchCommand(
+            busyKey: "wf_dyn_\(act.id)",
+            action: act.command,
+            payload: act.payload
+        ) { _ in
+            if let tab = act.navigate_tab, (0...4).contains(tab) {
+                store.selectedTab = tab
+            }
+        }
+    }
+
+    private func mapBannerButtonStyle(_ style: String) -> BusyActionButton.StyleKind {
+        switch style.lowercased() {
+        case "success", "emerald", "green":
+            return .emerald
+        case "danger", "red":
+            return .danger
+        case "amber", "warning":
+            return .amber
+        case "secondary", "outline":
+            return .outline
+        default:
+            return .primaryBlue
+        }
+    }
+
+    @ViewBuilder
+    private func serverDrivenBannerCard(_ banner: MobileBannerDto, primaryBusy: Bool) -> some View {
+        let palette = BridgeTheme.toneColors(banner.tone)
+
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .center, spacing: 7) {
+                Image(systemName: banner.icon.isEmpty ? "info.circle.fill" : banner.icon)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(palette.fg)
+                Text(banner.title.isEmpty ? "Trạng thái quy trình" : banner.title)
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundStyle(palette.fg)
+            }
+
+            if !banner.body.isEmpty {
+                Text(banner.body)
+                    .font(.system(size: 12.8, weight: .medium))
+                    .foregroundStyle(BridgeTheme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !banner.actions.isEmpty {
+                VStack(spacing: 7) {
+                    ForEach(banner.actions) { act in
+                        let busyKey = "wf_dyn_\(act.id)"
+                        let isActBusy = store.isActionBusy(busyKey)
+                        let allowWhilePrimaryBusy = (act.command == "cancel_orchestration" || act.command == "refresh_quotas" || act.command.isEmpty)
+                        BusyActionButton(
+                            title: act.label,
+                            busyTitle: act.busy_label.isEmpty ? "Đang xử lý..." : act.busy_label,
+                            style: mapBannerButtonStyle(act.style),
+                            isBusy: isActBusy,
+                            isEnabled: act.enabled && (!primaryBusy || allowWhilePrimaryBusy),
+                            fullWidth: true
+                        ) {
+                            if let confirm = act.confirm_prompt, !confirm.isEmpty {
+                                pendingConfirmedAction = act
+                            } else {
+                                executeBannerAction(act)
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.bg)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(palette.border, lineWidth: 1)
+        )
     }
 
     @ViewBuilder
@@ -451,17 +564,28 @@ struct WorkflowStepCardView: View {
     }
 }
 
-/// iOS Bottom Sheet Inspector (`Bảng 2 - Phải`)
+/// iOS Bottom Sheet Inspector (`Bảng 2 - Phải` — Observes live `store` state + Style 3B Evidence + On-Demand Full Prompt)
 struct StepInspectorSheetView: View {
     @ObservedObject var store: MobileSyncStore
-    let step: MobileWorkflowStepDto
+    let operationId: String
+    let initialStep: MobileWorkflowStepDto
     @Environment(\.dismiss) private var dismiss
     @State private var showPrompt: Bool = false
     @State private var showViEvidence: Bool = true
+    @State private var fullPromptOverride: String? = nil
+    @State private var loadingFullPrompt: Bool = false
+
+    private var step: MobileWorkflowStepDto {
+        store.state.workflows.active_task_steps.first(where: { $0.operation_id == operationId }) ?? initialStep
+    }
+
+    private var effectivePromptText: String {
+        fullPromptOverride ?? step.prompt_text
+    }
 
     var body: some View {
         let translateKey = step.evidence_key
-        let translating = store.isActionBusy("tr_op_\(step.operation_id)")
+        let translating = step.is_translating || store.isActionBusy("tr_op_\(step.operation_id)")
 
         NavigationStack {
             ScrollView {
@@ -530,7 +654,7 @@ struct StepInspectorSheetView: View {
                             .stroke(gateOk ? BridgeTheme.emeraldBorder : BridgeTheme.amberBorder, lineWidth: 1)
                     )
 
-                    // Evidence Card (`3.600 B` default tunable limit + Translate + Copy)
+                    // Evidence Card (`3.600 B` default tunable limit + Style 3B + Live Translate + Copy)
                     BridgeCard {
                         HStack {
                             Text("Bằng chứng / Kết quả (\(store.state.settings.evidence_handover_max_bytes) B)")
@@ -553,8 +677,13 @@ struct StepInspectorSheetView: View {
                                         )
                                     }
                                 } label: {
-                                    Label(translating ? "Đang dịch..." : "Dịch TV", systemImage: "globe")
-                                        .font(.system(size: 11.5, weight: .semibold))
+                                    Label(
+                                        translating
+                                            ? "Đang dịch..."
+                                            : (!step.translated_evidence_vi.isEmpty && showViEvidence ? "Bản gốc" : "Dịch TV"),
+                                        systemImage: "globe"
+                                    )
+                                    .font(.system(size: 11.5, weight: .semibold))
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
@@ -574,37 +703,70 @@ struct StepInspectorSheetView: View {
                             }
                         }
 
+                        if !step.translation_error.isEmpty && step.translated_evidence_vi.isEmpty && !translating {
+                            Text("⚠️ Lỗi dịch TV: \(step.translation_error)")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(BridgeTheme.dangerRed)
+                        }
+
                         let evDisplay = (!step.translated_evidence_vi.isEmpty && showViEvidence)
                             ? step.translated_evidence_vi
                             : step.evidence_text
-                        Text(evDisplay.isEmpty ? "Chưa có bằng chứng ghi nhận cho bước này." : evDisplay)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(BridgeTheme.textSecondary)
-                            .textSelection(.enabled)
+                        if evDisplay.isEmpty {
+                            Text("Chưa có bằng chứng ghi nhận cho bước này.")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(BridgeTheme.textSecondary)
+                        } else {
+                            Style3BFormattedDocumentView(
+                                store: store,
+                                documentId: "step_ev_\(step.operation_id)_\(showViEvidence ? "vi" : "raw")",
+                                rawText: evDisplay,
+                                isError: step.state == "failed"
+                            )
+                        }
                     }
 
-                    // Prompt Copy & Collapsible Technical Prompt (`PAM01` / `PAM02`)
+                    // Prompt Copy & Collapsible Technical Prompt (`PAM01` / `PAM02` — fetches 100% full prompt on demand if truncated)
                     BridgeCard {
                         BusyActionButton(
                             title: "📋 Chép Prompt (\(step.assembly_mode.isEmpty ? "PAM01" : step.assembly_mode))",
+                            busyTitle: "Đang tải đủ Prompt...",
                             style: .outline,
-                            isEnabled: !step.prompt_text.isEmpty,
+                            isBusy: loadingFullPrompt,
+                            isEnabled: !effectivePromptText.isEmpty,
                             fullWidth: true
                         ) {
-                            store.copyToClipboard(step.prompt_text)
+                            if step.prompt_truncated && fullPromptOverride == nil {
+                                fetchFullPromptIfNeeded(andCopy: true)
+                            } else {
+                                store.copyToClipboard(effectivePromptText)
+                            }
                         }
 
-                        if !step.prompt_text.isEmpty {
+                        if !effectivePromptText.isEmpty {
                             DisclosureGroup(isExpanded: $showPrompt) {
-                                Text(step.prompt_text)
-                                    .font(.system(size: 11.5, design: .monospaced))
-                                    .foregroundStyle(BridgeTheme.textSecondary)
-                                    .padding(.top, 6)
-                                    .textSelection(.enabled)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    if loadingFullPrompt {
+                                        ProgressView("Đang tải đầy đủ Prompt từ máy tính PC...")
+                                            .font(.system(size: 11.5))
+                                    }
+                                    Text(effectivePromptText)
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .foregroundStyle(BridgeTheme.textSecondary)
+                                        .padding(.top, 6)
+                                        .textSelection(.enabled)
+                                }
                             } label: {
-                                Text("Xem Prompt kỹ thuật đã gửi")
+                                Text(step.prompt_truncated && fullPromptOverride == nil
+                                     ? "Xem Prompt kỹ thuật đã gửi (Tải đầy đủ)"
+                                     : "Xem Prompt kỹ thuật đã gửi")
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundStyle(BridgeTheme.textPrimary)
+                            }
+                            .onChange(of: showPrompt) { expanded in
+                                if expanded && step.prompt_truncated && fullPromptOverride == nil {
+                                    fetchFullPromptIfNeeded(andCopy: false)
+                                }
                             }
                         }
 
@@ -639,6 +801,26 @@ struct StepInspectorSheetView: View {
                             .foregroundStyle(BridgeTheme.textMuted)
                     }
                 }
+            }
+        }
+    }
+
+    private func fetchFullPromptIfNeeded(andCopy: Bool) {
+        guard !loadingFullPrompt else { return }
+        loadingFullPrompt = true
+        store.dispatchCommand(
+            busyKey: "full_prompt_\(step.operation_id)",
+            action: "read_artifact_detail",
+            payload: ["artifact_id": .string("prompt:\(step.operation_id)")]
+        ) { resp in
+            loadingFullPrompt = false
+            if let full = resp.resolvedArtifactContentMd, !full.isEmpty {
+                fullPromptOverride = full
+                if andCopy {
+                    store.copyToClipboard(full)
+                }
+            } else if andCopy {
+                store.copyToClipboard(effectivePromptText)
             }
         }
     }

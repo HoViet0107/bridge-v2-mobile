@@ -75,3 +75,55 @@ actor LocalSnapshotCache {
         try? FileManager.default.removeItem(at: cacheURL)
     }
 }
+
+/// Reads `ExpirationDate` from `embedded.mobileprovision` inside the sideloaded `.ipa` bundle (SideStore / iloader)
+/// so the user gets a friendly proactive reminder before Apple's 7-day free developer certificate expires.
+enum ProvisioningExpiryHelper {
+    struct ProvisioningStatus: Equatable {
+        let expirationDate: Date
+        let daysRemaining: Int
+        let hoursRemaining: Int
+
+        var warningBannerText: String? {
+            if daysRemaining < 0 || hoursRemaining <= 0 {
+                return "Chứng chỉ SideStore đã tới hạn — hãy mở SideStore bấm Refresh trước khi đóng ứng dụng."
+            }
+            if daysRemaining <= 2 {
+                if daysRemaining == 0 {
+                    return "Chứng chỉ 7 ngày còn khoảng \(max(1, hoursRemaining)) giờ — hãy mở SideStore bấm Refresh All."
+                }
+                return "Chứng chỉ 7 ngày còn \(daysRemaining) ngày — nên mở SideStore bấm Refresh All để gia hạn."
+            }
+            return nil
+        }
+
+        var statusSummaryText: String {
+            let fmt = DateFormatter()
+            fmt.dateFormat = "dd/MM HH:mm"
+            if daysRemaining <= 0 {
+                return "Còn \(max(0, hoursRemaining)) giờ (hết hạn \(fmt.string(from: expirationDate)))"
+            }
+            return "Còn \(daysRemaining) ngày (hết hạn \(fmt.string(from: expirationDate)))"
+        }
+    }
+
+    static func inspectBundleProvisioning() -> ProvisioningStatus? {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let raw = try? Data(contentsOf: url),
+              let latin = String(data: raw, encoding: .isoLatin1),
+              let startRange = latin.range(of: "<plist"),
+              let endRange = latin.range(of: "</plist>") else {
+            return nil
+        }
+        let xmlSlice = String(latin[startRange.lowerBound..<endRange.upperBound])
+        guard let plistData = xmlSlice.data(using: .utf8),
+              let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
+              let expDate = plist["ExpirationDate"] as? Date else {
+            return nil
+        }
+        let secs = expDate.timeIntervalSinceNow
+        let hours = Int(floor(secs / 3600.0))
+        let days = Int(floor(secs / 86400.0))
+        return ProvisioningStatus(expirationDate: expDate, daysRemaining: days, hoursRemaining: hours)
+    }
+}

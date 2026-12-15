@@ -86,6 +86,9 @@ struct AgentsView: View {
                 .padding(14)
             }
             .background(BridgeTheme.bgShell)
+            .refreshable {
+                await store.forceFullRefresh()
+            }
         }
         .sheet(isPresented: $showSessionPicker) {
             if let slot = currentSlot {
@@ -275,6 +278,22 @@ struct AgentsView: View {
                 }
             }
 
+            if slot.needs_ownership_reconcile {
+                BusyActionButton(
+                    title: "🔓 Đối soát khóa ghi thư mục",
+                    busyTitle: "Đang đối soát...",
+                    style: .amber,
+                    isBusy: store.isActionBusy("rec_own_\(slot.slot_id)"),
+                    fullWidth: true
+                ) {
+                    store.dispatchCommand(
+                        busyKey: "rec_own_\(slot.slot_id)",
+                        action: "reconcile_ownership",
+                        payload: ["slot_id": .string(slot.slot_id)]
+                    )
+                }
+            }
+
             if !slot.error.isEmpty {
                 Text("⚠️ \(slot.error)")
                     .font(.system(size: 12))
@@ -431,11 +450,13 @@ struct AgentsView: View {
                         Text(apr.rationale)
                             .font(.system(size: 12))
                             .foregroundStyle(BridgeTheme.textSecondary)
+                        let anyAprBusy = store.isActionBusy("apr_\(apr.approval_id)") || store.isActionBusy("rej_\(apr.approval_id)")
                         HStack(spacing: 8) {
                             BusyActionButton(
                                 title: "✓ Phê duyệt",
                                 style: .emerald,
                                 isBusy: store.isActionBusy("apr_\(apr.approval_id)"),
+                                isEnabled: !anyAprBusy,
                                 fullWidth: true
                             ) {
                                 store.dispatchCommand(
@@ -451,6 +472,7 @@ struct AgentsView: View {
                                 title: "Từ chối",
                                 style: .outline,
                                 isBusy: store.isActionBusy("rej_\(apr.approval_id)"),
+                                isEnabled: !anyAprBusy,
                                 fullWidth: true
                             ) {
                                 store.dispatchCommand(
@@ -718,6 +740,10 @@ struct ArtifactsView: View {
                 .padding(14)
             }
             .background(BridgeTheme.bgShell)
+            .scrollDismissesKeyboard(.interactively)
+            .refreshable {
+                await store.forceFullRefresh()
+            }
         }
         .sheet(item: $selectedArtifact) { art in
             NavigationStack {
@@ -767,19 +793,34 @@ struct ArtifactsView: View {
                     .padding(.vertical, 9)
                     .background(BridgeTheme.bgSurface)
 
+                    if !liveArt.translation_error.isEmpty && liveArt.translated_vi.isEmpty && !translating {
+                        Text("⚠️ Lỗi dịch TV: \(liveArt.translation_error)")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(BridgeTheme.dangerRed)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .background(BridgeTheme.dangerSoft)
+                    }
+
                     Divider()
 
                     ScrollView {
                         if loadingDetail && fullMarkdownContent.isEmpty {
                             ProgressView("Đang tải nội dung từ kho .bridge/ trên PC...")
                                 .padding(24)
-                        } else {
-                            Text(displayedDoc.isEmpty ? "(Tệp không có nội dung)" : displayedDoc)
-                                .font(.system(size: 13, design: .monospaced))
-                                .foregroundStyle(BridgeTheme.textPrimary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else if displayedDoc.isEmpty {
+                            Text("(Tệp không có nội dung)")
+                                .font(.system(size: 13))
+                                .foregroundStyle(BridgeTheme.textMuted)
                                 .padding(14)
-                                .textSelection(.enabled)
+                        } else {
+                            Style3BFormattedDocumentView(
+                                store: store,
+                                documentId: "art_detail_\(liveArt.artifact_id)_\(showTranslatedVi ? "vi" : "raw")",
+                                rawText: displayedDoc,
+                                allowFilePreviewSheet: true
+                            )
+                            .padding(14)
                         }
                     }
                     .background(BridgeTheme.bgShell)

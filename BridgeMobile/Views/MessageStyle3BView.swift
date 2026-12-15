@@ -784,13 +784,71 @@ enum Style3BInlineMarkdown {
     }
 }
 
+// MARK: - Reusable Style 3B Document View (Shared across Chat, Step Evidence, Artifacts & .md File Preview)
+
+struct Style3BFormattedDocumentView: View {
+    @ObservedObject var store: MobileSyncStore
+    let documentId: String
+    let rawText: String
+    var isError: Bool = false
+    var isStreaming: Bool = false
+    var allowFilePreviewSheet: Bool = true
+
+    private var parsed: ParsedMessage3B {
+        Style3BMessageParser.parse(
+            messageUid: documentId,
+            rawText: rawText,
+            workspacePath: store.state.active_workspace_path,
+            isStreaming: isStreaming
+        )
+    }
+
+    var body: some View {
+        MessageStyle3BBodyView(
+            store: store,
+            isError: isError,
+            displayedText: rawText,
+            parsed: parsed,
+            allowFilePreviewSheet: allowFilePreviewSheet
+        )
+    }
+}
+
 // MARK: - Style 3B SwiftUI Message Body View
 
 struct MessageStyle3BBodyView: View {
     @ObservedObject var store: MobileSyncStore
-    let msg: MobileChatMessageDto
+    var isError: Bool = false
     let displayedText: String
     let parsed: ParsedMessage3B
+    var allowFilePreviewSheet: Bool = true
+
+    init(
+        store: MobileSyncStore,
+        msg: MobileChatMessageDto,
+        displayedText: String,
+        parsed: ParsedMessage3B
+    ) {
+        self.store = store
+        self.isError = (msg.sender_kind == "error")
+        self.displayedText = displayedText
+        self.parsed = parsed
+        self.allowFilePreviewSheet = true
+    }
+
+    init(
+        store: MobileSyncStore,
+        isError: Bool = false,
+        displayedText: String,
+        parsed: ParsedMessage3B,
+        allowFilePreviewSheet: Bool = true
+    ) {
+        self.store = store
+        self.isError = isError
+        self.displayedText = displayedText
+        self.parsed = parsed
+        self.allowFilePreviewSheet = allowFilePreviewSheet
+    }
 
     @State private var expandedFileId: String? = nil
     @State private var previewingFile: Style3BFileEntry? = nil
@@ -798,7 +856,7 @@ struct MessageStyle3BBodyView: View {
     @State private var loadingPreviewFile: Bool = false
 
     private var baseUIColor: UIColor {
-        msg.sender_kind == "error"
+        isError
             ? UIColor(red: 220 / 255, green: 38 / 255, blue: 38 / 255, alpha: 1.0)
             : UIColor(red: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 1.0)
     }
@@ -1088,8 +1146,10 @@ struct MessageStyle3BBodyView: View {
                         }
                     }
 
-                    drawerActionPill(title: "Xem tệp", icon: "eye") {
-                        openFilePreview(item)
+                    if allowFilePreviewSheet {
+                        drawerActionPill(title: "Xem tệp", icon: "eye") {
+                            openFilePreview(item)
+                        }
                     }
                 }
             }
@@ -1193,6 +1253,14 @@ struct MessageStyle3BBodyView: View {
                     if loadingPreviewFile && previewFileContent.isEmpty {
                         ProgressView("Đang tải nội dung tệp từ máy tính PC...")
                             .padding(24)
+                    } else if item.fileName.lowercased().hasSuffix(".md") {
+                        Style3BFormattedDocumentView(
+                            store: store,
+                            documentId: "file_preview_\(item.fullDisplayPath)",
+                            rawText: previewFileContent,
+                            allowFilePreviewSheet: false
+                        )
+                        .padding(14)
                     } else {
                         Text(previewFileContent)
                             .font(.system(size: 12.5, design: .monospaced))

@@ -148,11 +148,19 @@ struct PairingScannerView: View {
                 .padding(14)
             }
             .background(BridgeTheme.bgShell)
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Ghép đôi Máy tính PC")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Đóng") { dismiss() }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Xong") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                    .font(.system(size: 14, weight: .semibold))
                 }
             }
             .onAppear {

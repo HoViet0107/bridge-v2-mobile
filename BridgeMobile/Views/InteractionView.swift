@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct TopSyncHeaderBar: View {
     @ObservedObject var store: MobileSyncStore
@@ -41,12 +42,15 @@ struct TopSyncHeaderBar: View {
             }
             .disabled(store.state.workflows.action_busy || store.isActionBusy("select_project"))
 
-            // Live Tailscale `seq_id` Status Pill (`● PC · seq #1248`)
+            // Live Tailscale `seq_id` Status Pill (`● PC · seq #1248` — tap to force full refresh!)
             Button {
                 if store.endpoint == nil {
                     store.showPairingSheet = true
                 } else {
-                    store.connectAndCatchUp()
+                    Haptics.tapLight()
+                    Task {
+                        await store.forceFullRefresh()
+                    }
                 }
             } label: {
                 syncBadgePill
@@ -85,6 +89,7 @@ struct TopSyncHeaderBar: View {
                     .clipShape(Capsule())
                     .overlay(Capsule().stroke(BridgeTheme.borderSubtle, lineWidth: 1))
                 }
+                .disabled(store.state.workflows.action_busy || store.isActionBusy("select_task"))
             }
         }
         .padding(.horizontal, 14)
@@ -110,6 +115,8 @@ struct TopSyncHeaderBar: View {
 struct InteractionView: View {
     @ObservedObject var store: MobileSyncStore
     @State private var composerText: String = ""
+    @State private var isPinnedToBottom: Bool = true
+    @State private var hasUnreadWhileScrolledUp: Bool = false
     @FocusState private var composerFocused: Bool
 
     private let channels: [(id: String, label: String)] = [
@@ -178,66 +185,129 @@ struct InteractionView: View {
 
             Divider().overlay(BridgeTheme.borderSubtle)
 
-            // 60fps Coalesced Messenger ScrollView (Preserves bottom anchor across tab switches!)
+            // 60fps Coalesced Messenger ScrollView (Preserves scroll reading position when user scrolls up!)
             ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        if store.endpoint == nil {
-                            unpairedPromptCard
-                        } else if activeMessages.isEmpty {
-                            emptyChannelCard
-                        } else {
-                            if store.selectedChannel != "group",
-                               let slot = targetSendingSlot,
-                               !slot.selected_session_id.isEmpty {
-                                Button {
-                                    store.dispatchCommand(
-                                        busyKey: "older_\(slot.slot_id)",
-                                        action: "load_older_history",
-                                        payload: ["slot_id": .string(slot.slot_id)]
-                                    )
-                                } label: {
-                                    Text(store.isActionBusy("older_\(slot.slot_id)") ? "Đang tải tin cũ..." : "↑ Tải thêm lịch sử hội thoại")
-                                        .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(BridgeTheme.textSecondary)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(BridgeTheme.bgSurface)
-                                        .clipShape(Capsule())
-                                        .overlay(Capsule().stroke(BridgeTheme.borderSubtle, lineWidth: 1))
+                ZStack(alignment: .bottomTrailing) {
+                    ScrollView {
+                        LazyVStack(spacing: 12) {
+                            if store.endpoint == nil {
+                                unpairedPromptCard
+                            } else if activeMessages.isEmpty {
+                                emptyChannelCard
+                            } else {
+                                if store.selectedChannel != "group",
+                                   let slot = targetSendingSlot,
+                                   !slot.selected_session_id.isEmpty {
+                                    Button {
+                                        isPinnedToBottom = false
+                                        store.dispatchCommand(
+                                            busyKey: "older_\(slot.slot_id)",
+                                            action: "load_older_history",
+                                            payload: ["slot_id": .string(slot.slot_id)]
+                                        )
+                                    } label: {
+                                        Text(store.isActionBusy("older_\(slot.slot_id)") ? "Đang tải tin cũ..." : "↑ Tải thêm lịch sử hội thoại")
+                                            .font(.system(size: 12, weight: .medium))
+                                            .foregroundStyle(BridgeTheme.textSecondary)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(BridgeTheme.bgSurface)
+                                            .clipShape(Capsule())
+                                            .overlay(Capsule().stroke(BridgeTheme.borderSubtle, lineWidth: 1))
+                                    }
+                                    .disabled(store.isActionBusy("older_\(slot.slot_id)"))
                                 }
-                                .disabled(store.isActionBusy("older_\(slot.slot_id)"))
-                            }
 
-                            ForEach(activeMessages) { msg in
-                                ChatMessageRow(store: store, msg: msg)
-                                    .id(msg.message_uid)
+                                ForEach(activeMessages) { msg in
+                                    ChatMessageRow(store: store, msg: msg)
+                                        .id(msg.message_uid)
+                                }
+                            }
+                            Color.clear
+                                .frame(height: 6)
+                                .id("BOTTOM_ANCHOR")
+                                .onAppear {
+                                    isPinnedToBottom = true
+                                    hasUnreadWhileScrolledUp = false
+                                }
+                                .onDisappear {
+                                    isPinnedToBottom = false
+                                }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                    }
+                    .background(BridgeTheme.bgShell)
+                    .scrollDismissesKeyboard(.interactively)
+                    .refreshable {
+                        await store.forceFullRefresh()
+                    }
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 12).onChanged { val in
+                            // User manually scrolled upward to read history or inspect expanded file drawers
+                            if val.translation.height > 18 {
+                                isPinnedToBottom = false
                             }
                         }
-                        Color.clear
-                            .frame(height: 2)
-                            .id("BOTTOM_ANCHOR")
+                    )
+                    .onTapGesture {
+                        composerFocused = false
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                }
-                .background(BridgeTheme.bgShell)
-                .onTapGesture {
-                    composerFocused = false
-                }
-                .onAppear {
-                    composerText = store.draft(for: store.selectedChannel)
-                    scrollToBottom(proxy, animated: false)
-                }
-                .onChange(of: store.selectedChannel) { _ in
-                    scrollToBottom(proxy, animated: false)
-                }
-                .onChange(of: activeMessages.last?.message_uid) { _ in
-                    scrollToBottom(proxy, animated: true)
-                }
-                .onChange(of: activeMessages.last?.body.count) { _ in
-                    if activeMessages.last?.streaming == true {
+                    .onAppear {
+                        composerText = store.draft(for: store.selectedChannel)
+                        isPinnedToBottom = true
+                        hasUnreadWhileScrolledUp = false
                         scrollToBottom(proxy, animated: false)
+                    }
+                    .onChange(of: store.selectedChannel) { _ in
+                        isPinnedToBottom = true
+                        hasUnreadWhileScrolledUp = false
+                        scrollToBottom(proxy, animated: false)
+                    }
+                    .onChange(of: activeMessages.last?.message_uid) { _ in
+                        let lastIsMine = activeMessages.last?.sender_kind == "you"
+                        if isPinnedToBottom || lastIsMine {
+                            isPinnedToBottom = true
+                            hasUnreadWhileScrolledUp = false
+                            scrollToBottom(proxy, animated: true)
+                        } else {
+                            hasUnreadWhileScrolledUp = true
+                        }
+                    }
+                    .onChange(of: activeMessages.last?.body.count) { _ in
+                        if activeMessages.last?.streaming == true {
+                            if isPinnedToBottom {
+                                scrollToBottom(proxy, animated: false)
+                            } else {
+                                hasUnreadWhileScrolledUp = true
+                            }
+                        }
+                    }
+
+                    // Floating jump-to-latest pill when user is scrolled up reading older messages
+                    if !isPinnedToBottom && !activeMessages.isEmpty {
+                        Button {
+                            Haptics.tapLight()
+                            isPinnedToBottom = true
+                            hasUnreadWhileScrolledUp = false
+                            scrollToBottom(proxy, animated: true)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "arrow.down")
+                                    .font(.system(size: 11, weight: .bold))
+                                Text(hasUnreadWhileScrolledUp ? "Tin mới" : "Xuống cuối")
+                                    .font(.system(size: 12, weight: .bold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(hasUnreadWhileScrolledUp ? BridgeTheme.primaryBlue : BridgeTheme.textSecondary)
+                            .clipShape(Capsule())
+                            .shadow(color: Color.black.opacity(0.14), radius: 6, x: 0, y: 3)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 14)
+                        .padding(.bottom, 12)
                     }
                 }
             }
@@ -508,7 +578,7 @@ struct ChatMessageRow: View {
                                 .lineLimit(1)
                         }
 
-                        // Translate button (`🌐 Dịch TV`)
+                        // Translate button (`🌐 Dịch TV` — >= 34pt touch target)
                         if !msg.body.isEmpty && !msg.streaming {
                             Button {
                                 if !msg.translated_vi.isEmpty {
@@ -527,21 +597,21 @@ struct ChatMessageRow: View {
                             } label: {
                                 HStack(spacing: 3) {
                                     Image(systemName: "globe")
-                                        .font(.system(size: 10.5))
+                                        .font(.system(size: 11))
                                     Text(translating ? "Đang dịch..." : (!msg.translated_vi.isEmpty && showVietnameseTranslation ? "Bản gốc" : "Dịch TV"))
-                                        .font(.system(size: 11, weight: .semibold))
+                                        .font(.system(size: 11.5, weight: .semibold))
                                 }
                                 .foregroundStyle(BridgeTheme.primaryBlue)
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 3.5)
+                                .padding(.horizontal, 9)
+                                .frame(minHeight: 34)
                                 .background(BridgeTheme.primaryBlueSoft)
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
                             .buttonStyle(.plain)
                             .disabled(translating)
                         }
 
-                        // Copy button (`📋 Chép`)
+                        // Copy button (`📋 Chép` — >= 34pt touch target)
                         Button {
                             let contentToCopy = (!msg.translated_vi.isEmpty && showVietnameseTranslation)
                                 ? msg.translated_vi
@@ -550,15 +620,15 @@ struct ChatMessageRow: View {
                         } label: {
                             HStack(spacing: 3) {
                                 Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: 10))
+                                    .font(.system(size: 10.5))
                                 Text(isCopied ? "Đã chép" : "Chép")
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(.system(size: 11.5, weight: .semibold))
                             }
                             .foregroundStyle(isCopied ? BridgeTheme.emerald : BridgeTheme.textSecondary)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 3.5)
+                            .padding(.horizontal, 9)
+                            .frame(minHeight: 34)
                             .background(isCopied ? BridgeTheme.emeraldSoft : BridgeTheme.bgSubtle)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(.plain)
 
@@ -581,6 +651,13 @@ struct ChatMessageRow: View {
                             .clipShape(Capsule())
                             .overlay(Capsule().stroke(vp.border, lineWidth: 1))
                         }
+                    }
+
+                    // Translation error inline banner (if sidecar translator failed)
+                    if !msg.translation_error.isEmpty && msg.translated_vi.isEmpty && !translating {
+                        Text("⚠️ Lỗi dịch TV: \(msg.translation_error)")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(BridgeTheme.dangerRed)
                     }
 
                     // Body or Live Streaming Status (Style 3B Rich Structured Dashboard View)
@@ -703,7 +780,7 @@ struct PlanProposalCardView: View {
                         busyTitle: "Đang khởi tạo quy trình...",
                         style: .primaryBlue,
                         isBusy: isApproving,
-                        isEnabled: plan.is_valid,
+                        isEnabled: plan.is_valid && !isApproving,
                         fullWidth: true
                     ) {
                         store.dispatchCommand(
@@ -711,6 +788,7 @@ struct PlanProposalCardView: View {
                             action: "approve_plan",
                             payload: [
                                 "plan_uid": .string(plan.plan_uid),
+                                "raw_plan_markdown": .string(plan.raw_plan_markdown),
                                 "message_uid": .string(msg.message_uid),
                                 "message_body": .string(msg.body),
                                 "start_immediately": .bool(true)
@@ -725,7 +803,7 @@ struct PlanProposalCardView: View {
                         busyTitle: "Đang tạo sơ đồ DAG...",
                         style: .outline,
                         isBusy: isApproving,
-                        isEnabled: plan.is_valid,
+                        isEnabled: plan.is_valid && !isApproving,
                         fullWidth: true
                     ) {
                         store.dispatchCommand(
@@ -733,6 +811,7 @@ struct PlanProposalCardView: View {
                             action: "approve_plan",
                             payload: [
                                 "plan_uid": .string(plan.plan_uid),
+                                "raw_plan_markdown": .string(plan.raw_plan_markdown),
                                 "message_uid": .string(msg.message_uid),
                                 "message_body": .string(msg.body),
                                 "start_immediately": .bool(false)
