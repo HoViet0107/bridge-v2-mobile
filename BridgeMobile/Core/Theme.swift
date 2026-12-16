@@ -44,6 +44,10 @@ enum BridgeTheme {
             return (amber, amberSoft, amberBorder)
         case "carbon":
             return (emerald, emeraldSoft, emeraldBorder)
+        case "agent6":
+            return (Color(red: 8 / 255, green: 145 / 255, blue: 178 / 255),
+                    Color(red: 236 / 255, green: 254 / 255, blue: 255 / 255),
+                    Color(red: 165 / 255, green: 243 / 255, blue: 252 / 255))
         default:
             return (purple, purpleSoft, Color(red: 221 / 255, green: 214 / 255, blue: 254 / 255))
         }

@@ -16,8 +16,10 @@ struct AgentsView: View {
     ]
 
     private var currentSlot: MobileSlotDto? {
-        store.state.slots.first(where: { $0.slot_id == store.selectedAgentSlotId })
-            ?? store.state.slots.first
+        if let found = store.state.slots.first(where: { $0.slot_id == store.selectedAgentSlotId }) {
+            return found
+        }
+        return store.selectedAgentSlotId == "agent6" ? nil : store.state.slots.first
     }
 
     private var pendingApprovals: [MobileGovernanceApprovalDto] {
@@ -32,7 +34,7 @@ struct AgentsView: View {
             TopSyncHeaderBar(store: store)
             Divider().overlay(BridgeTheme.borderSubtle)
 
-            // 5-Slot Selector Pills (`Codex · Hydrogen · Neon · Carbon · Flex`)
+            // 6-Slot Selector Pills (`Codex · Hydrogen · Neon · Carbon · Flex · Agent 6`)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(slotTabs, id: \.id) { tab in
@@ -67,12 +69,25 @@ struct AgentsView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if let slot = currentSlot {
                         slotDetailCard(slot)
+                    } else if store.selectedAgentSlotId == "agent6" && !store.state.slots.isEmpty {
+                        BridgeCard {
+                            HStack(spacing: 8) {
+                                Text("Agent 6 · Phụ trợ Độc lập (Hydrogen)")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(BridgeTheme.slotAccent("agent6").fg)
+                                Spacer()
+                                StatusPill(text: "Chưa đồng bộ Slot 06", tone: "amber")
+                            }
+                            Text("Phiên bản Bridge V2 trên PC chưa gửi trạng thái Slot 06 (Agent 6). Hãy mở bản Bridge V2 Windows mới nhất có hỗ trợ Agent 6 rồi kéo xuống để đồng bộ lại.")
+                                .font(.system(size: 13))
+                                .foregroundStyle(BridgeTheme.textSecondary)
+                        }
                     } else {
                         BridgeCard {
-                            Text("Chưa đồng bộ thông tin 5 Slot từ PC")
+                            Text("Chưa đồng bộ thông tin 6 Slot từ PC")
                                 .font(.system(size: 14, weight: .bold))
                                 .foregroundStyle(BridgeTheme.textPrimary)
-                            Text("Hãy ghép đôi Tailscale với ứng dụng Bridge V2 trên Windows để quản lý 5 Slot Đặc vụ.")
+                            Text("Hãy ghép đôi Tailscale với ứng dụng Bridge V2 trên Windows để quản lý 6 Slot Đặc vụ.")
                                 .font(.system(size: 13))
                                 .foregroundStyle(BridgeTheme.textSecondary)
                         }
@@ -124,12 +139,15 @@ struct AgentsView: View {
     private func slotDetailCard(_ slot: MobileSlotDto) -> some View {
         let connecting = slot.is_connecting || store.isActionBusy("conn_\(slot.slot_id)") || store.isActionBusy("new_sess_\(slot.slot_id)")
         let busy = slot.is_busy || connecting || store.state.workflows.action_busy
+        let isAgent6 = slot.slot_id == "agent6"
+        let roleText = isAgent6 ? "Phụ trợ Độc lập · Ngoài quy trình" : slot.role_label
 
         BridgeCard {
             HStack {
-                Text("\(slot.display_name) · Slot \(slot.slot_number) (\(slot.role_label))")
+                Text("\(slot.display_name) · Slot \(slot.slot_number) (\(roleText))")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(BridgeTheme.textPrimary)
+                    .foregroundStyle(isAgent6 ? BridgeTheme.slotAccent("agent6").fg : BridgeTheme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 StatusPill(
                     text: connecting ? "Đang kết nối..." : (slot.is_connected ? "Đã kết nối" : "Ngắt kết nối"),
@@ -216,20 +234,22 @@ struct AgentsView: View {
                 }
             }
 
-            // Read-Only Auto Routing Badge (No Manual Effort Dropdown!)
-            HStack {
-                Image(systemName: "sparkles")
+            // Read-Only Routing / Isolation Policy Badge
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: isAgent6 ? "hexagon.fill" : "sparkles")
                     .font(.system(size: 12))
-                    .foregroundStyle(BridgeTheme.primaryBlue)
-                Text("Tự động chọn Model & Suy luận (CX1–CX4) · \(slot.model_label)")
+                    .foregroundStyle(isAgent6 ? BridgeTheme.slotAccent("agent6").fg : BridgeTheme.primaryBlue)
+                Text(isAgent6
+                     ? "Phiên Hydrogen ngoài quy trình · Chỉ User/Codex gọi · Mặc định chỉ đọc · \(slot.model_label)"
+                     : "Tự động chọn Model & Suy luận (CX1–CX4) · \(slot.model_label)")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(BridgeTheme.textSecondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(BridgeTheme.bgSubtle)
+            .background(isAgent6 ? BridgeTheme.slotAccent("agent6").bg : BridgeTheme.bgSubtle)
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             HStack(spacing: 8) {

@@ -152,7 +152,7 @@ struct InteractionView: View {
 
             Divider().overlay(BridgeTheme.borderSubtle)
 
-            // Horizontal Channel Selector Pills (`Kênh Chung · Codex · Hydrogen · Neon · Carbon · Flex`)
+            // Horizontal Channel Selector Pills (`Kênh Chung · Codex · Hydrogen · Neon · Carbon · Flex · Agent 6`)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(channels, id: \.id) { ch in
@@ -399,15 +399,31 @@ struct InteractionView: View {
     }
 
     private var emptyChannelCard: some View {
-        BridgeCard {
-            Text(store.selectedChannel == "group"
-                 ? "Kênh Chung (Nhóm 5 Agent)"
-                 : "Chưa có tin nhắn trong phiên này")
+        let titleText: String = {
+            switch store.selectedChannel {
+            case "group":
+                return "Kênh Chung (Nhóm 6 Agent)"
+            case "agent6":
+                return "Agent 6 · Phụ trợ Độc lập (Hydrogen)"
+            default:
+                return "Chưa có tin nhắn trong phiên này"
+            }
+        }()
+        let bodyText: String = {
+            switch store.selectedChannel {
+            case "group":
+                return "Mọi phản hồi từ 6 Agent (Codex, Hydrogen, Neon, Carbon, Flex, Agent 6) hiển thị theo đúng thứ tự thời gian tại đây. Tin nhắn ở Kênh Chung gửi trực tiếp cho Codex (bật 'Gọi agent con' để nhờ Codex giao việc ngoài quy trình)."
+            case "agent6":
+                return "Agent 6 là phiên Hydrogen độc lập ngoài quy trình, mặc định chỉ đọc (chỉ User hoặc Codex được gọi). Chọn/kết nối phiên ở tab Đặc vụ hoặc nhắn trực tiếp bên dưới."
+            default:
+                return "Hãy gửi yêu cầu bên dưới hoặc mở tab Đặc vụ để chọn/tạo phiên làm việc mới."
+            }
+        }()
+        return BridgeCard {
+            Text(titleText)
                 .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(BridgeTheme.textPrimary)
-            Text(store.selectedChannel == "group"
-                 ? "Mọi phản hồi từ cả 5 Agent (Codex, Hydrogen, Neon, Carbon, Flex) sẽ xuất hiện theo đúng thứ tự thời gian tại đây. Khi bạn nhắn tin ở Kênh Chung, tin nhắn được gửi trực tiếp cho Codex."
-                 : "Hãy gửi yêu cầu bên dưới hoặc mở tab Đặc vụ để chọn/tạo phiên làm việc mới.")
+                .foregroundStyle(store.selectedChannel == "agent6" ? BridgeTheme.slotAccent("agent6").fg : BridgeTheme.textPrimary)
+            Text(bodyText)
                 .font(.system(size: 13))
                 .foregroundStyle(BridgeTheme.textSecondary)
         }
@@ -422,59 +438,69 @@ struct InteractionView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 if isCodexRoute {
-                    Button {
-                        Haptics.tapLight()
-                        store.askCodexForPlan.toggle()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "list.clipboard")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text(store.askCodexForPlan ? "Lập kế hoạch: BẬT" : "Lập kế hoạch: TẮT")
-                                .font(.system(size: 11.5, weight: .semibold))
-                        }
-                        .foregroundStyle(store.askCodexForPlan ? BridgeTheme.emerald : BridgeTheme.textSecondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(store.askCodexForPlan ? BridgeTheme.emeraldSoft : BridgeTheme.bgSubtle)
-                        .clipShape(Capsule())
-                        .overlay(
-                            Capsule().stroke(
-                                store.askCodexForPlan ? BridgeTheme.emeraldBorder : BridgeTheme.borderSubtle,
-                                lineWidth: 1
-                            )
-                        )
-                    }
-                    .buttonStyle(.plain)
-
-                    if store.selectedChannel == "group" {
-                        Button {
-                            Haptics.tapLight()
-                            store.callSubagentMode.toggle()
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "bolt.horizontal.circle")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                Text(store.callSubagentMode ? "Gọi agent con: BẬT" : "Gọi agent con: TẮT")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                            }
-                            .foregroundStyle(store.callSubagentMode ? BridgeTheme.primaryBlue : BridgeTheme.textSecondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(store.callSubagentMode ? BridgeTheme.primaryBlueSoft : BridgeTheme.bgSubtle)
-                            .clipShape(Capsule())
-                            .overlay(
-                                Capsule().stroke(
-                                    store.callSubagentMode ? BridgeTheme.primaryBlueBorder : BridgeTheme.borderSubtle,
-                                    lineWidth: 1
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            Button {
+                                Haptics.tapLight()
+                                store.askCodexForPlan.toggle()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "list.clipboard")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                    Text(store.askCodexForPlan ? "Lập kế hoạch: BẬT" : "Lập kế hoạch: TẮT")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                }
+                                .foregroundStyle(store.askCodexForPlan ? BridgeTheme.emerald : BridgeTheme.textSecondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(store.askCodexForPlan ? BridgeTheme.emeraldSoft : BridgeTheme.bgSubtle)
+                                .clipShape(Capsule())
+                                .overlay(
+                                    Capsule().stroke(
+                                        store.askCodexForPlan ? BridgeTheme.emeraldBorder : BridgeTheme.borderSubtle,
+                                        lineWidth: 1
+                                    )
                                 )
-                            )
+                            }
+                            .buttonStyle(.plain)
+
+                            if store.selectedChannel == "group" {
+                                Button {
+                                    Haptics.tapLight()
+                                    store.callSubagentMode.toggle()
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "bolt.horizontal.circle")
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                        Text(store.callSubagentMode ? "Gọi agent con: BẬT" : "Gọi agent con: TẮT")
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                    }
+                                    .foregroundStyle(store.callSubagentMode ? BridgeTheme.primaryBlue : BridgeTheme.textSecondary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(store.callSubagentMode ? BridgeTheme.primaryBlueSoft : BridgeTheme.bgSubtle)
+                                    .clipShape(Capsule())
+                                    .overlay(
+                                        Capsule().stroke(
+                                            store.callSubagentMode ? BridgeTheme.primaryBlueBorder : BridgeTheme.borderSubtle,
+                                            lineWidth: 1
+                                        )
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                        .buttonStyle(.plain)
                     }
                 } else if let s = targetSendingSlot {
+                    let prefix = s.slot_id == "agent6" ? "Agent 6 · Ngoài quy trình" : s.display_name
                     StatusPill(
-                        text: "\(s.display_name) · \(s.is_connected ? "Đã kết nối" : "Chưa kết nối")",
+                        text: "\(prefix) · \(s.is_connected ? "Đã kết nối" : "Chưa kết nối")",
                         tone: s.is_connected ? "green" : "gray"
+                    )
+                } else if store.selectedChannel == "agent6" {
+                    StatusPill(
+                        text: "Agent 6 · Cần mở bản PC mới nhất",
+                        tone: "amber"
                     )
                 }
 
