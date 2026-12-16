@@ -117,6 +117,10 @@ struct RootTabShellView: View {
                 .shadow(color: Color.black.opacity(0.08), radius: 10, x: 0, y: 4)
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    store.openToastTarget()
+                }
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }

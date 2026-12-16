@@ -159,6 +159,8 @@ struct InteractionView: View {
                         Button {
                             guard store.selectedChannel != ch.id else { return }
                             Haptics.tapLight()
+                            store.pendingFocusPlanUid = ""
+                            store.pendingPlanFocusAwaitingSync = false
                             store.setDraft(composerText, for: store.selectedChannel)
                             store.selectedChannel = ch.id
                             composerText = store.draft(for: ch.id)
@@ -255,16 +257,34 @@ struct InteractionView: View {
                     }
                     .onAppear {
                         composerText = store.draft(for: store.selectedChannel)
-                        isPinnedToBottom = true
-                        hasUnreadWhileScrolledUp = false
-                        scrollToBottom(proxy, animated: false)
+                        if !store.pendingFocusPlanUid.isEmpty {
+                            focusPendingPlanCard(proxy)
+                        } else {
+                            isPinnedToBottom = true
+                            hasUnreadWhileScrolledUp = false
+                            scrollToBottom(proxy, animated: false)
+                        }
                     }
                     .onChange(of: store.selectedChannel) { _ in
-                        isPinnedToBottom = true
-                        hasUnreadWhileScrolledUp = false
-                        scrollToBottom(proxy, animated: false)
+                        if !store.pendingFocusPlanUid.isEmpty {
+                            focusPendingPlanCard(proxy)
+                        } else {
+                            isPinnedToBottom = true
+                            hasUnreadWhileScrolledUp = false
+                            scrollToBottom(proxy, animated: false)
+                        }
+                    }
+                    .onChange(of: store.pendingFocusPlanSeq) { _ in
+                        focusPendingPlanCard(proxy)
+                    }
+                    .onChange(of: store.pendingPlanFocusSyncCompletedSeq) { _ in
+                        focusPendingPlanCard(proxy)
                     }
                     .onChange(of: activeMessages.last?.message_uid) { _ in
+                        if !store.pendingFocusPlanUid.isEmpty {
+                            focusPendingPlanCard(proxy)
+                            return
+                        }
                         let lastIsMine = activeMessages.last?.sender_kind == "you"
                         if isPinnedToBottom || lastIsMine {
                             isPinnedToBottom = true
@@ -326,6 +346,30 @@ struct InteractionView: View {
             }
         } else {
             proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+        }
+    }
+
+    /// Scrolls directly to the message containing `store.pendingFocusPlanUid` (even when multiple plans exist
+    /// or the user was reading an older plan). While `store.pendingPlanFocusAwaitingSync` is true (e.g. opened
+    /// from a lock-screen `ntfy` push with stale cached messages), preserves `pendingFocusPlanUid` until
+    /// `/api/v1/sync` succeeds, and only reports "not found" after a successful sync still lacks the card.
+    private func focusPendingPlanCard(_ proxy: ScrollViewProxy) {
+        let targetUid = store.pendingFocusPlanUid
+        guard !targetUid.isEmpty else { return }
+        let codexMsgs = store.state.slots.first(where: { $0.slot_id == "codex" })?.messages ?? activeMessages
+        if let hit = codexMsgs.first(where: { $0.plan_card?.plan_uid == targetUid }) {
+            store.pendingFocusPlanUid = ""
+            store.pendingPlanFocusAwaitingSync = false
+            isPinnedToBottom = false
+            hasUnreadWhileScrolledUp = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    proxy.scrollTo(hit.message_uid, anchor: .top)
+                }
+            }
+        } else if !store.pendingPlanFocusAwaitingSync {
+            store.pendingFocusPlanUid = ""
+            store.showToast("Không tìm thấy thẻ kế hoạch vừa thông báo trong lịch sử phiên hiện tại.", tone: "amber")
         }
     }
 
@@ -506,8 +550,10 @@ struct ChatMessageRow: View {
     @ObservedObject var store: MobileSyncStore
     let msg: MobileChatMessageDto
     @State private var showVietnameseTranslation: Bool = true
+    @State private var reportDetailsExpanded: Bool = false
 
     var body: some View {
+        let timeText = msg.sent_time_label.isEmpty ? "Không rõ giờ" : msg.sent_time_label
         if msg.sender_kind == "you" {
             // User bubble aligned RIGHT in Messenger `#2563EB` blue
             HStack {
@@ -522,11 +568,9 @@ struct ChatMessageRow: View {
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
 
                     HStack(spacing: 8) {
-                        if !msg.meta.isEmpty {
-                            Text(msg.meta)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(BridgeTheme.textMuted)
-                        }
+                        Text("Bạn · \(timeText)")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(BridgeTheme.textMuted)
                         Button {
                             store.copyToClipboard(msg.body, messageUid: msg.message_uid)
                         } label: {
@@ -556,7 +600,7 @@ struct ChatMessageRow: View {
 
             HStack {
                 VStack(alignment: .leading, spacing: 10) {
-                    // Header row: colored Agent role badge + Translate/Copy + Right-Aligned Style 3B Verdict Badge
+                    // Header row: colored Agent role badge + real timestamp + Translate/Copy + Verdict Badge
                     HStack(spacing: 6) {
                         Text(msg.author.isEmpty ? msg.slot_id.capitalized : msg.author)
                             .font(.system(size: 11.5, weight: .bold))
@@ -566,6 +610,11 @@ struct ChatMessageRow: View {
                             .background(accent.bg)
                             .clipShape(Capsule())
                             .overlay(Capsule().stroke(accent.border, lineWidth: 1))
+
+                        Text(timeText)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(BridgeTheme.textMuted)
+                            .lineLimit(1)
 
                         if parsed3B.verdict == nil && !msg.model_badge.isEmpty {
                             Text(msg.model_badge)
@@ -660,7 +709,96 @@ struct ChatMessageRow: View {
                             .foregroundStyle(BridgeTheme.dangerRed)
                     }
 
-                    // Body or Live Streaming Status (Style 3B Rich Structured Dashboard View)
+                    // Item 2B: Exact Flowcard turn link strip (or step-only "Mở bước" when turn is ambiguous)
+                    if !msg.flowcard_turn_id.isEmpty || !msg.flowcard_task_id.isEmpty || !msg.flowcard_missing_note.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !msg.flowcard_step_title.isEmpty {
+                                Text(msg.flowcard_step_title)
+                                    .font(.system(size: 12.5, weight: .bold))
+                                    .foregroundStyle(BridgeTheme.textPrimary)
+                            }
+                            if !msg.flowcard_turn_id.isEmpty {
+                                HStack(spacing: 6) {
+                                    if !msg.flowcard_code.isEmpty {
+                                        Text(msg.flowcard_code)
+                                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                            .foregroundStyle(BridgeTheme.textSecondary)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 3)
+                                            .background(BridgeTheme.bgSubtle)
+                                            .clipShape(Capsule())
+                                    }
+                                    if !msg.flowcard_turn_label.isEmpty {
+                                        Text(msg.flowcard_turn_label)
+                                            .font(.system(size: 10.5, weight: .bold))
+                                            .foregroundStyle(BridgeTheme.primaryBlue)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 3)
+                                            .background(BridgeTheme.primaryBlueSoft)
+                                            .clipShape(Capsule())
+                                    }
+                                    if !msg.flowcard_status_label.isEmpty {
+                                        let sp = BridgeTheme.toneColors(msg.flowcard_status_tone)
+                                        Text(msg.flowcard_status_label)
+                                            .font(.system(size: 10.5, weight: .bold))
+                                            .foregroundStyle(sp.fg)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 3)
+                                            .background(sp.bg)
+                                            .clipShape(Capsule())
+                                    }
+                                    Spacer(minLength: 2)
+                                    if !msg.flowcard_task_id.isEmpty {
+                                        Button {
+                                            store.navigateToWorkflowStep(msg.flowcard_task_id)
+                                        } label: {
+                                            Text("Mở bước")
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .foregroundStyle(BridgeTheme.primaryBlue)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                let fcTimes = [msg.flowcard_executed_at, msg.flowcard_result_at].filter { !$0.isEmpty }
+                                if !fcTimes.isEmpty {
+                                    Text(fcTimes.joined(separator: " · "))
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(BridgeTheme.textSecondary)
+                                }
+                            } else if !msg.flowcard_task_id.isEmpty {
+                                HStack(spacing: 6) {
+                                    if !msg.flowcard_code.isEmpty {
+                                        Text(msg.flowcard_code)
+                                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                            .foregroundStyle(BridgeTheme.textSecondary)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 3)
+                                            .background(BridgeTheme.bgSubtle)
+                                            .clipShape(Capsule())
+                                    }
+                                    Spacer(minLength: 2)
+                                    Button {
+                                        store.navigateToWorkflowStep(msg.flowcard_task_id)
+                                    } label: {
+                                        Text("Mở bước")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(BridgeTheme.primaryBlue)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            if !msg.flowcard_missing_note.isEmpty {
+                                Text(msg.flowcard_missing_note)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(BridgeTheme.amber)
+                            }
+                        }
+                        .padding(10)
+                        .background(BridgeTheme.bgSubtle)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+
+                    // Body or Live Streaming Status (Item 2B Summary + Collapsible Style 3B Technical Details)
                     if displayedText.isEmpty && msg.streaming {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
@@ -668,6 +806,69 @@ struct ChatMessageRow: View {
                                 .font(.system(size: 13))
                                 .foregroundStyle(BridgeTheme.textMuted)
                         }
+                    } else if msg.is_long_report && !msg.streaming {
+                        let rp = BridgeTheme.toneColors(msg.report_verdict_tone)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 6) {
+                                if !msg.report_verdict_label.isEmpty {
+                                    Text(msg.report_verdict_label)
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(rp.fg)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(rp.bg)
+                                        .clipShape(Capsule())
+                                }
+                                Text(msg.report_summary_headline)
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .foregroundStyle(BridgeTheme.textPrimary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if !msg.report_summary_impact.isEmpty {
+                                Text("Ảnh hưởng: \(msg.report_summary_impact)")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(BridgeTheme.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if !msg.report_summary_action.isEmpty {
+                                Text("Việc cần làm: \(msg.report_summary_action)")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(BridgeTheme.textPrimary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Button {
+                                reportDetailsExpanded.toggle()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: reportDetailsExpanded ? "chevron.up" : "chevron.down")
+                                        .font(.system(size: 11, weight: .semibold))
+                                    Text(reportDetailsExpanded ? "Thu gọn chi tiết kiểm tra" : "Xem chi tiết kiểm tra (đã thu gọn)")
+                                        .font(.system(size: 12, weight: .semibold))
+                                }
+                                .foregroundStyle(BridgeTheme.primaryBlue)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(BridgeTheme.primaryBlueSoft)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+
+                            if reportDetailsExpanded {
+                                MessageStyle3BBodyView(
+                                    store: store,
+                                    msg: msg,
+                                    displayedText: displayedText,
+                                    parsed: parsed3B
+                                )
+                            }
+                        }
+                        .padding(11)
+                        .background(rp.bg.opacity(0.45))
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .stroke(rp.border, lineWidth: 1)
+                        )
                     } else {
                         MessageStyle3BBodyView(
                             store: store,

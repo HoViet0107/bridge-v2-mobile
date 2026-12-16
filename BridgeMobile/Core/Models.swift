@@ -133,6 +133,10 @@ struct MobileNotificationPayloadDto: Codable, Equatable {
     var body: String
     var target_page: Int
     var target_slot: Int
+    var target_task_id: String?
+    var target_turn_id: String?
+    var target_plan_uid: String?
+    var allow_sound_and_lockscreen: Bool?
 }
 
 struct MobileSyncEventDto: Codable, Equatable, Identifiable {
@@ -145,6 +149,9 @@ struct MobileSyncEventDto: Codable, Equatable, Identifiable {
     var body: String
     var target_page: Int
     var target_slot: Int
+    var target_task_id: String
+    var target_plan_uid: String
+    var allow_sound_and_lockscreen: Bool
     var notification: MobileNotificationPayloadDto?
 
     var id: UInt64 { seq_id }
@@ -159,6 +166,9 @@ struct MobileSyncEventDto: Codable, Equatable, Identifiable {
         body: String = "",
         target_page: Int = -1,
         target_slot: Int = -1,
+        target_task_id: String = "",
+        target_plan_uid: String = "",
+        allow_sound_and_lockscreen: Bool = true,
         notification: MobileNotificationPayloadDto? = nil
     ) {
         self.seq_id = seq_id
@@ -170,6 +180,9 @@ struct MobileSyncEventDto: Codable, Equatable, Identifiable {
         self.body = body
         self.target_page = target_page
         self.target_slot = target_slot
+        self.target_task_id = target_task_id
+        self.target_plan_uid = target_plan_uid
+        self.allow_sound_and_lockscreen = allow_sound_and_lockscreen
         self.notification = notification
     }
 
@@ -185,6 +198,9 @@ struct MobileSyncEventDto: Codable, Equatable, Identifiable {
         self.body = (try? c.decode(String.self, forKey: .body)) ?? notification?.body ?? ""
         self.target_page = (try? c.decode(Int.self, forKey: .target_page)) ?? notification?.target_page ?? -1
         self.target_slot = (try? c.decode(Int.self, forKey: .target_slot)) ?? notification?.target_slot ?? -1
+        self.target_task_id = (try? c.decodeIfPresent(String.self, forKey: .target_task_id)) ?? notification?.target_task_id ?? ""
+        self.target_plan_uid = (try? c.decodeIfPresent(String.self, forKey: .target_plan_uid)) ?? notification?.target_plan_uid ?? ""
+        self.allow_sound_and_lockscreen = (try? c.decodeIfPresent(Bool.self, forKey: .allow_sound_and_lockscreen)) ?? notification?.allow_sound_and_lockscreen ?? true
     }
 }
 
@@ -445,6 +461,24 @@ struct MobileChatMessageDto: Codable, Equatable, Identifiable {
     var streaming: Bool
     var created_at_ms: Int64
     var plan_card: MobilePlanCardDto?
+    // Item 2B: Real send timestamp, exact Flowcard turn link, and human-readable long report summary
+    var sent_time_label: String
+    var flowcard_code: String
+    var flowcard_step_title: String
+    var flowcard_turn_label: String
+    var flowcard_executed_at: String
+    var flowcard_result_at: String
+    var flowcard_task_id: String
+    var flowcard_turn_id: String
+    var flowcard_status_label: String
+    var flowcard_status_tone: String
+    var flowcard_missing_note: String
+    var is_long_report: Bool
+    var report_summary_headline: String
+    var report_summary_impact: String
+    var report_summary_action: String
+    var report_verdict_label: String
+    var report_verdict_tone: String
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -469,6 +503,23 @@ struct MobileChatMessageDto: Codable, Equatable, Identifiable {
         self.streaming = (try? c.decode(Bool.self, forKey: .streaming)) ?? false
         self.created_at_ms = (try? c.decode(Int64.self, forKey: .created_at_ms)) ?? 0
         self.plan_card = try? c.decodeIfPresent(MobilePlanCardDto.self, forKey: .plan_card)
+        self.sent_time_label = (try? c.decodeIfPresent(String.self, forKey: .sent_time_label)) ?? ""
+        self.flowcard_code = (try? c.decodeIfPresent(String.self, forKey: .flowcard_code)) ?? ""
+        self.flowcard_step_title = (try? c.decodeIfPresent(String.self, forKey: .flowcard_step_title)) ?? ""
+        self.flowcard_turn_label = (try? c.decodeIfPresent(String.self, forKey: .flowcard_turn_label)) ?? ""
+        self.flowcard_executed_at = (try? c.decodeIfPresent(String.self, forKey: .flowcard_executed_at)) ?? ""
+        self.flowcard_result_at = (try? c.decodeIfPresent(String.self, forKey: .flowcard_result_at)) ?? ""
+        self.flowcard_task_id = (try? c.decodeIfPresent(String.self, forKey: .flowcard_task_id)) ?? ""
+        self.flowcard_turn_id = (try? c.decodeIfPresent(String.self, forKey: .flowcard_turn_id)) ?? ""
+        self.flowcard_status_label = (try? c.decodeIfPresent(String.self, forKey: .flowcard_status_label)) ?? ""
+        self.flowcard_status_tone = (try? c.decodeIfPresent(String.self, forKey: .flowcard_status_tone)) ?? ""
+        self.flowcard_missing_note = (try? c.decodeIfPresent(String.self, forKey: .flowcard_missing_note)) ?? ""
+        self.is_long_report = (try? c.decodeIfPresent(Bool.self, forKey: .is_long_report)) ?? false
+        self.report_summary_headline = (try? c.decodeIfPresent(String.self, forKey: .report_summary_headline)) ?? ""
+        self.report_summary_impact = (try? c.decodeIfPresent(String.self, forKey: .report_summary_impact)) ?? ""
+        self.report_summary_action = (try? c.decodeIfPresent(String.self, forKey: .report_summary_action)) ?? ""
+        self.report_verdict_label = (try? c.decodeIfPresent(String.self, forKey: .report_verdict_label)) ?? ""
+        self.report_verdict_tone = (try? c.decodeIfPresent(String.self, forKey: .report_verdict_tone)) ?? ""
     }
 }
 
@@ -590,6 +641,141 @@ struct MobileBannerDto: Codable, Equatable {
     }
 }
 
+struct MobileWorkflowTurnDto: Codable, Equatable, Identifiable {
+    var turn_id: String
+    var attempt_id: String
+    var operation_id: String
+    var task_id: String
+    var attempt_index: Int
+    var sequence_order: Int
+    var kind: String
+    var action_label: String
+    var slot_id: String
+    var slot_name: String
+    var time_label: String
+    var started_time_label: String
+    var ended_time_label: String
+    var outcome_kind: String
+    var outcome_label: String
+    var outcome_tone: String
+    var headline: String
+    var summary_line: String
+    var has_report: Bool
+    var missing_report_note: String
+    var report_text: String
+    var evidence_key: String
+    var translated_report_vi: String
+    var is_translating: Bool
+    var translation_error: String
+    var prompt_text: String
+    var prompt_truncated: Bool
+    var assembly_mode: String
+    var is_blind_review: Bool
+    var routing_badge: String
+    var routing_rationale: String
+    var can_retry: Bool
+
+    var id: String { turn_id }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let tid = (try? c.decode(String.self, forKey: .turn_id)) ?? ""
+        let opId = (try? c.decode(String.self, forKey: .operation_id)) ?? ""
+        self.turn_id = tid.isEmpty ? "op:\(opId)" : tid
+        self.attempt_id = (try? c.decode(String.self, forKey: .attempt_id)) ?? ""
+        self.operation_id = opId
+        self.task_id = (try? c.decode(String.self, forKey: .task_id)) ?? ""
+        self.attempt_index = (try? c.decode(Int.self, forKey: .attempt_index)) ?? 1
+        self.sequence_order = (try? c.decode(Int.self, forKey: .sequence_order)) ?? 1
+        self.kind = (try? c.decode(String.self, forKey: .kind)) ?? ""
+        self.action_label = (try? c.decode(String.self, forKey: .action_label)) ?? ""
+        self.slot_id = (try? c.decode(String.self, forKey: .slot_id)) ?? ""
+        self.slot_name = (try? c.decode(String.self, forKey: .slot_name)) ?? ""
+        self.time_label = (try? c.decode(String.self, forKey: .time_label)) ?? "Không rõ giờ"
+        self.started_time_label = (try? c.decode(String.self, forKey: .started_time_label)) ?? ""
+        self.ended_time_label = (try? c.decode(String.self, forKey: .ended_time_label)) ?? ""
+        self.outcome_kind = (try? c.decode(String.self, forKey: .outcome_kind)) ?? "pending"
+        self.outcome_label = (try? c.decode(String.self, forKey: .outcome_label)) ?? ""
+        self.outcome_tone = (try? c.decode(String.self, forKey: .outcome_tone)) ?? "gray"
+        self.headline = (try? c.decode(String.self, forKey: .headline)) ?? ""
+        self.summary_line = (try? c.decode(String.self, forKey: .summary_line)) ?? ""
+        self.has_report = (try? c.decode(Bool.self, forKey: .has_report)) ?? false
+        self.missing_report_note = (try? c.decode(String.self, forKey: .missing_report_note)) ?? ""
+        self.report_text = (try? c.decode(String.self, forKey: .report_text)) ?? ""
+        self.evidence_key = (try? c.decode(String.self, forKey: .evidence_key)) ?? ""
+        self.translated_report_vi = (try? c.decode(String.self, forKey: .translated_report_vi)) ?? ""
+        self.is_translating = (try? c.decode(Bool.self, forKey: .is_translating)) ?? false
+        self.translation_error = (try? c.decode(String.self, forKey: .translation_error)) ?? ""
+        self.prompt_text = (try? c.decode(String.self, forKey: .prompt_text)) ?? ""
+        self.prompt_truncated = (try? c.decode(Bool.self, forKey: .prompt_truncated)) ?? false
+        self.assembly_mode = (try? c.decode(String.self, forKey: .assembly_mode)) ?? ""
+        self.is_blind_review = (try? c.decode(Bool.self, forKey: .is_blind_review)) ?? false
+        self.routing_badge = (try? c.decode(String.self, forKey: .routing_badge)) ?? ""
+        self.routing_rationale = (try? c.decode(String.self, forKey: .routing_rationale)) ?? ""
+        self.can_retry = (try? c.decode(Bool.self, forKey: .can_retry)) ?? false
+    }
+}
+
+struct MobileOriginalStepDto: Codable, Equatable, Identifiable {
+    var step_number: Int
+    var task_id: String
+    var title: String
+    var full_title: String
+    var objective: String
+    var status_kind: String
+    var status_label: String
+    var status_tone: String
+    var counts_as_passed: Bool
+    var needs_attention: Bool
+    var needs_reverify: Bool
+    var prior_acceptance_note: String
+    var issue_headline: String
+    var issue_detail: String
+    var impact_summary: String
+    var action_needed: String
+    var latest_actor: String
+    var latest_time_label: String
+    var latest_turn_id: String
+    var has_fix_proposal: Bool
+    var fix_proposal_turn_id: String
+    var fix_proposal_text: String
+    var target_paths: [String]
+    var activity_count: Int
+    var turns: [MobileWorkflowTurnDto]
+
+    var id: String { task_id }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.step_number = (try? c.decode(Int.self, forKey: .step_number)) ?? 1
+        self.task_id = (try? c.decode(String.self, forKey: .task_id)) ?? ""
+        self.title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        self.full_title = (try? c.decode(String.self, forKey: .full_title)) ?? ""
+        self.objective = (try? c.decode(String.self, forKey: .objective)) ?? ""
+        self.status_kind = (try? c.decode(String.self, forKey: .status_kind)) ?? "pending"
+        self.status_label = (try? c.decode(String.self, forKey: .status_label)) ?? "Đang chờ"
+        self.status_tone = (try? c.decode(String.self, forKey: .status_tone)) ?? "gray"
+        self.counts_as_passed = (try? c.decode(Bool.self, forKey: .counts_as_passed)) ?? false
+        self.needs_attention = (try? c.decode(Bool.self, forKey: .needs_attention)) ?? false
+        self.needs_reverify = (try? c.decode(Bool.self, forKey: .needs_reverify)) ?? false
+        self.prior_acceptance_note = (try? c.decode(String.self, forKey: .prior_acceptance_note)) ?? ""
+        self.issue_headline = (try? c.decode(String.self, forKey: .issue_headline)) ?? ""
+        self.issue_detail = (try? c.decode(String.self, forKey: .issue_detail)) ?? ""
+        self.impact_summary = (try? c.decode(String.self, forKey: .impact_summary)) ?? ""
+        self.action_needed = (try? c.decode(String.self, forKey: .action_needed)) ?? ""
+        self.latest_actor = (try? c.decode(String.self, forKey: .latest_actor)) ?? ""
+        self.latest_time_label = (try? c.decode(String.self, forKey: .latest_time_label)) ?? ""
+        self.latest_turn_id = (try? c.decode(String.self, forKey: .latest_turn_id)) ?? ""
+        self.has_fix_proposal = (try? c.decode(Bool.self, forKey: .has_fix_proposal)) ?? false
+        self.fix_proposal_turn_id = (try? c.decode(String.self, forKey: .fix_proposal_turn_id)) ?? ""
+        self.fix_proposal_text = (try? c.decode(String.self, forKey: .fix_proposal_text)) ?? ""
+        self.target_paths = (try? c.decode([String].self, forKey: .target_paths)) ?? []
+        let decodedTurns = (try? c.decode([MobileWorkflowTurnDto].self, forKey: .turns)) ?? []
+        self.turns = decodedTurns
+        self.activity_count = (try? c.decode(Int.self, forKey: .activity_count)) ?? decodedTurns.count
+    }
+}
+
 struct MobileWorkflowsDto: Codable, Equatable {
     var control_state: String
     var control_label: String
@@ -608,6 +794,15 @@ struct MobileWorkflowsDto: Codable, Equatable {
     var active_task_state_tone: String
     var completed_steps: Int
     var total_steps: Int
+    var workflow_group_title: String
+    var passed_steps_count: Int
+    var attention_steps_count: Int
+    var reverify_steps_count: Int
+    var pending_steps_count: Int
+    var attention_step_number: Int
+    var attention_task_id: String
+    var attention_callout: String
+    var original_steps: [MobileOriginalStepDto]
     var banner_kind: String
     var banner_text: String
     var banner: MobileBannerDto?
@@ -639,6 +834,15 @@ struct MobileWorkflowsDto: Codable, Equatable {
         active_task_state_tone: String,
         completed_steps: Int,
         total_steps: Int,
+        workflow_group_title: String = "",
+        passed_steps_count: Int = 0,
+        attention_steps_count: Int = 0,
+        reverify_steps_count: Int = 0,
+        pending_steps_count: Int = 0,
+        attention_step_number: Int = 0,
+        attention_task_id: String = "",
+        attention_callout: String = "",
+        original_steps: [MobileOriginalStepDto] = [],
         banner_kind: String,
         banner_text: String,
         banner: MobileBannerDto? = nil,
@@ -669,6 +873,15 @@ struct MobileWorkflowsDto: Codable, Equatable {
         self.active_task_state_tone = active_task_state_tone
         self.completed_steps = completed_steps
         self.total_steps = total_steps
+        self.workflow_group_title = workflow_group_title
+        self.passed_steps_count = passed_steps_count
+        self.attention_steps_count = attention_steps_count
+        self.reverify_steps_count = reverify_steps_count
+        self.pending_steps_count = pending_steps_count
+        self.attention_step_number = attention_step_number
+        self.attention_task_id = attention_task_id
+        self.attention_callout = attention_callout
+        self.original_steps = original_steps
         self.banner_kind = banner_kind
         self.banner_text = banner_text
         self.banner = banner
@@ -700,8 +913,19 @@ struct MobileWorkflowsDto: Codable, Equatable {
         self.active_task_title = (try? c.decode(String.self, forKey: .active_task_title)) ?? ""
         self.active_task_state_label = (try? c.decode(String.self, forKey: .active_task_state_label)) ?? ""
         self.active_task_state_tone = (try? c.decode(String.self, forKey: .active_task_state_tone)) ?? "gray"
-        self.completed_steps = (try? c.decode(Int.self, forKey: .completed_steps)) ?? 0
-        self.total_steps = (try? c.decode(Int.self, forKey: .total_steps)) ?? 0
+        let comp = (try? c.decode(Int.self, forKey: .completed_steps)) ?? 0
+        let tot = (try? c.decode(Int.self, forKey: .total_steps)) ?? 0
+        self.completed_steps = comp
+        self.total_steps = tot
+        self.workflow_group_title = (try? c.decode(String.self, forKey: .workflow_group_title)) ?? ""
+        self.passed_steps_count = (try? c.decode(Int.self, forKey: .passed_steps_count)) ?? comp
+        self.attention_steps_count = (try? c.decode(Int.self, forKey: .attention_steps_count)) ?? 0
+        self.reverify_steps_count = (try? c.decode(Int.self, forKey: .reverify_steps_count)) ?? 0
+        self.pending_steps_count = (try? c.decode(Int.self, forKey: .pending_steps_count)) ?? 0
+        self.attention_step_number = (try? c.decode(Int.self, forKey: .attention_step_number)) ?? 0
+        self.attention_task_id = (try? c.decode(String.self, forKey: .attention_task_id)) ?? ""
+        self.attention_callout = (try? c.decode(String.self, forKey: .attention_callout)) ?? ""
+        self.original_steps = (try? c.decode([MobileOriginalStepDto].self, forKey: .original_steps)) ?? []
         self.banner_kind = (try? c.decode(String.self, forKey: .banner_kind)) ?? ""
         self.banner_text = (try? c.decode(String.self, forKey: .banner_text)) ?? ""
         self.banner = try? c.decodeIfPresent(MobileBannerDto.self, forKey: .banner)

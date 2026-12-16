@@ -36,6 +36,16 @@ final class MobileSyncStore: ObservableObject {
     @Published private(set) var busyActionKeys: Set<String> = []
     @Published var toastMessage: String?
     @Published var toastTone: String = "blue"
+    @Published var toastTargetPage: Int = -1
+    @Published var toastTargetSlot: Int = -1
+    @Published var toastTargetTaskId: String = ""
+    @Published var toastTargetPlanUid: String = ""
+    @Published var pendingFocusTaskId: String = ""
+    @Published var pendingFocusTaskSeq: Int = 0
+    @Published var pendingFocusPlanUid: String = ""
+    @Published var pendingFocusPlanSeq: Int = 0
+    @Published var pendingPlanFocusAwaitingSync: Bool = false
+    @Published var pendingPlanFocusSyncCompletedSeq: Int = 0
     @Published var copiedMessageUid: String?
 
     // Per-Channel Draft Preservation (Never leaks drafts across channels!)
@@ -168,6 +178,11 @@ final class MobileSyncStore: ObservableObject {
             } else if slotIdx == -1 && selectedTab == 0 {
                 selectedChannel = "group"
             }
+        }
+        if let taskId = params["task"], !taskId.isEmpty {
+            navigateToWorkflowStep(taskId)
+        } else if let planUid = params["plan"], !planUid.isEmpty {
+            navigateToPlanCard(planUid, awaitSync: true)
         }
         connectAndCatchUp()
     }
@@ -428,11 +443,20 @@ final class MobileSyncStore: ObservableObject {
             let latency = max(1, Int(Date().timeIntervalSince(t0) * 1000))
             if let http = resp as? HTTPURLResponse {
                 if http.statusCode == 401 {
+                    pendingPlanFocusAwaitingSync = false
+                    pendingFocusPlanUid = ""
                     unpairLocalDevice()
                     showToast("Phiên ghép đôi đã bị thu hồi từ máy tính PC. Vui lòng quét lại QR.", tone: "red")
                     return
                 }
-                guard http.statusCode == 200 else { return }
+                guard http.statusCode == 200 else {
+                    if pendingPlanFocusAwaitingSync {
+                        pendingPlanFocusAwaitingSync = false
+                        pendingFocusPlanUid = ""
+                        showToast("Không đồng bộ được với PC (HTTP \(http.statusCode)) để mở thẻ kế hoạch.", tone: "amber")
+                    }
+                    return
+                }
             }
             let decoded = try await Task.detached(priority: .userInitiated) {
                 try JSONDecoder().decode(SyncEnvelopeDto.self, from: data)
@@ -443,6 +467,7 @@ final class MobileSyncStore: ObservableObject {
             let shouldForceAccept = forceFull
                 || (decoded.full_resync == true)
                 || bootChanged
+                || pendingPlanFocusAwaitingSync
                 || (decoded.seq_id < lastSeqId && decoded.state != nil)
 
             var stateAccepted = false
@@ -466,23 +491,46 @@ final class MobileSyncStore: ObservableObject {
             if stateAccepted {
                 reconnectAttempt = 0
                 connectionBadge = .connected(latencyMs: latency)
+                if pendingPlanFocusAwaitingSync {
+                    pendingPlanFocusAwaitingSync = false
+                    pendingPlanFocusSyncCompletedSeq &+= 1
+                }
             } else if !forceFull {
                 // Defensive recovery: if an envelope was neither up_to_date nor accepted, immediately request full resync!
                 await fetchDeltaCatchUp(forceFull: true)
+            } else if pendingPlanFocusAwaitingSync {
+                pendingPlanFocusAwaitingSync = false
+                pendingPlanFocusSyncCompletedSeq &+= 1
             }
         } catch let decErr as DecodingError {
             connectionBadge = .reconnecting(reason: "Lỗi giải mã dữ liệu đồng bộ")
+            if pendingPlanFocusAwaitingSync {
+                pendingPlanFocusAwaitingSync = false
+                pendingFocusPlanUid = ""
+            }
             showToast("Lỗi giải mã /sync: \(describeDecodingError(decErr))", tone: "amber")
         } catch let urlErr as URLError {
             if case .unpaired = connectionBadge { return }
+            let reasonText: String
             if urlErr.code == .appTransportSecurityRequiresSecureConnection {
-                connectionBadge = .reconnecting(reason: "Lỗi ATS (HTTP bị chặn)")
+                reasonText = "Lỗi ATS (HTTP bị chặn)"
             } else {
-                connectionBadge = .reconnecting(reason: "Đang nối lại Tailscale (URLError \(urlErr.code.rawValue))...")
+                reasonText = "Đang nối lại Tailscale (URLError \(urlErr.code.rawValue))..."
+            }
+            connectionBadge = .reconnecting(reason: reasonText)
+            if pendingPlanFocusAwaitingSync {
+                pendingPlanFocusAwaitingSync = false
+                pendingFocusPlanUid = ""
+                showToast("Không đồng bộ được với PC để mở thẻ kế hoạch: \(reasonText)", tone: "amber")
             }
         } catch {
             if case .unpaired = connectionBadge { return }
             connectionBadge = .reconnecting(reason: "Đang nối lại Tailscale...")
+            if pendingPlanFocusAwaitingSync {
+                pendingPlanFocusAwaitingSync = false
+                pendingFocusPlanUid = ""
+                showToast("Không đồng bộ được với PC để mở thẻ kế hoạch — kiểm tra kết nối Tailscale.", tone: "amber")
+            }
         }
     }
 
@@ -582,13 +630,30 @@ final class MobileSyncStore: ObservableObject {
         let baselineSeq: UInt64 = shouldForce ? 0 : lastSeqId
         if let events = env.events,
            let latestNotif = events.last(where: { $0.seq_id > baselineSeq && ($0.notification != nil || $0.kind == "notification") }) {
-            Haptics.tapLight()
-            let title = latestNotif.notification?.title ?? latestNotif.title
-            let body = latestNotif.notification?.body ?? latestNotif.body
-            let tone = latestNotif.notification?.tone ?? latestNotif.tone
-            let msgText = body.isEmpty ? title : "\(title): \(body)"
-            if !msgText.isEmpty {
-                showToast(msgText, tone: tone)
+            let effectiveSettings = env.state?.settings ?? state.settings
+            if effectiveSettings.notifications_enabled {
+                let allowSound = latestNotif.notification?.allow_sound_and_lockscreen ?? latestNotif.allow_sound_and_lockscreen
+                if allowSound && effectiveSettings.sound_notifications_enabled {
+                    Haptics.tapLight()
+                }
+                let title = latestNotif.notification?.title ?? latestNotif.title
+                let body = latestNotif.notification?.body ?? latestNotif.body
+                let tone = latestNotif.notification?.tone ?? latestNotif.tone
+                let tPage = latestNotif.notification?.target_page ?? latestNotif.target_page
+                let tSlot = latestNotif.notification?.target_slot ?? latestNotif.target_slot
+                let tTask = latestNotif.notification?.target_task_id ?? latestNotif.target_task_id
+                let tPlan = latestNotif.notification?.target_plan_uid ?? latestNotif.target_plan_uid
+                let msgText = body.isEmpty ? title : "\(title) — \(body)"
+                if !msgText.isEmpty {
+                    showToast(
+                        msgText,
+                        tone: tone,
+                        targetPage: tPage,
+                        targetSlot: tSlot,
+                        targetTaskId: tTask,
+                        targetPlanUid: tPlan
+                    )
+                }
             }
         }
         if let newState = env.state {
@@ -828,9 +893,20 @@ final class MobileSyncStore: ObservableObject {
         }
     }
 
-    func showToast(_ message: String, tone: String = "blue") {
+    func showToast(
+        _ message: String,
+        tone: String = "blue",
+        targetPage: Int = -1,
+        targetSlot: Int = -1,
+        targetTaskId: String = "",
+        targetPlanUid: String = ""
+    ) {
         toastDismissTask?.cancel()
         toastTone = tone
+        toastTargetPage = targetPage
+        toastTargetSlot = targetSlot
+        toastTargetTaskId = targetTaskId
+        toastTargetPlanUid = targetPlanUid
         withAnimation(.easeInOut(duration: 0.18)) {
             toastMessage = message
         }
@@ -840,6 +916,61 @@ final class MobileSyncStore: ObservableObject {
             guard !Task.isCancelled else { return }
             withAnimation(.easeInOut(duration: 0.2)) {
                 self?.toastMessage = nil
+            }
+        }
+    }
+
+    /// Navigation-only helper to focus and scroll a specific Workflow step into view (used by notifications & "Mở bước").
+    func navigateToWorkflowStep(_ taskId: String) {
+        let trimmed = taskId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        pendingFocusTaskId = trimmed
+        pendingFocusTaskSeq &+= 1
+        selectedTab = 1
+        if state.workflows.active_task_id != trimmed {
+            dispatchCommand(
+                busyKey: "focus_task_\(trimmed)",
+                action: "select_task",
+                payload: ["task_id": .string(trimmed)]
+            )
+        }
+    }
+
+    /// Navigation-only helper to focus and scroll a specific Plan Card (`plan_uid`) into view.
+    /// When `awaitSync == true` (e.g. lock-screen `ntfy` deep-link), keeps `pendingFocusPlanUid` intact
+    /// until `/api/v1/sync` completes so stale cached Codex messages never trigger a false "not found" toast.
+    func navigateToPlanCard(_ planUid: String, awaitSync: Bool = false) {
+        let trimmed = planUid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        pendingFocusPlanUid = trimmed
+        pendingPlanFocusAwaitingSync = awaitSync
+        pendingFocusPlanSeq &+= 1
+        selectedTab = 0
+        selectedChannel = "codex"
+    }
+
+    /// Navigation-only handler when the user taps an in-app notification banner (never runs or approves anything).
+    func openToastTarget() {
+        let page = toastTargetPage
+        let slot = toastTargetSlot
+        let taskId = toastTargetTaskId
+        let planUid = toastTargetPlanUid
+        withAnimation(.easeOut(duration: 0.15)) {
+            toastMessage = nil
+        }
+        if !taskId.isEmpty {
+            navigateToWorkflowStep(taskId)
+        } else if !planUid.isEmpty {
+            navigateToPlanCard(planUid)
+        } else if (0...4).contains(page) {
+            selectedTab = page
+            if page == 0 {
+                let ids = ["codex", "hydrogen", "neon", "carbon", "flexible"]
+                if (0..<ids.count).contains(slot) {
+                    selectedChannel = ids[slot]
+                } else if slot == -1 {
+                    selectedChannel = "group"
+                }
             }
         }
     }

@@ -2,7 +2,19 @@ import SwiftUI
 
 struct WorkflowsView: View {
     @ObservedObject var store: MobileSyncStore
-    @State private var inspectedStep: MobileWorkflowStepDto?
+
+    /// Stable user-controlled expanded original steps (`task_id` set).
+    /// Incoming WebSocket snapshots NEVER auto-scroll or close steps the user is reading!
+    @State private var expandedStepTaskIds: Set<String> = []
+    /// Per-step collapsed-by-default turn history (`task_id` set where `"Xem N lượt hoạt động"` is open).
+    @State private var expandedTurnHistoryTaskIds: Set<String> = []
+    /// Read-only fix proposal inline toggle (`task_id` set). Viewing NEVER grants permissions or runs any step!
+    @State private var openFixProposalTaskIds: Set<String> = []
+    /// Context key to auto-expand the active/blocked step ONCE when switching workflow groups, without overriding user scroll later.
+    @State private var initializedGroupKey: String = ""
+
+    @State private var inspectedTurnSelection: InspectedTurnSelection?
+    @State private var inspectedLegacyStep: MobileWorkflowStepDto?
     @State private var pendingConfirmedAction: MobileBannerActionDto?
 
     private var wf: MobileWorkflowsDto {
@@ -16,207 +28,184 @@ struct WorkflowsView: View {
         ("bounded_auto", "Tự động: Hàng đợi")
     ]
 
+    struct InspectedTurnSelection: Identifiable, Equatable {
+        let stepNumber: Int
+        let stepTitle: String
+        let stepTargetPaths: [String]
+        let turn: MobileWorkflowTurnDto
+
+        var id: String { "\(turn.task_id)::\(turn.turn_id)" }
+    }
+
     var body: some View {
         let primaryBusy = wf.action_busy || store.isActionBusy("wf_run_primary")
         let isCancelling = wf.is_cancelling || store.isActionBusy("wf_cancel")
+        let groupKey = "\(store.state.active_project_id)::\(wf.original_steps.first?.task_id ?? wf.active_task_id)"
 
         VStack(spacing: 0) {
             TopSyncHeaderBar(store: store)
             Divider().overlay(BridgeTheme.borderSubtle)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    // Top Task & Control Card (`Bảng 2 - Trái`)
-                    BridgeCard {
-                        // Task Dropdown Selector
-                        Menu {
-                            ForEach(wf.tasks) { t in
-                                Button {
-                                    store.dispatchCommand(
-                                        busyKey: "select_task",
-                                        action: "select_task",
-                                        payload: ["task_id": .string(t.task_id)]
-                                    )
-                                } label: {
-                                    Text("\(t.task_id): \(t.title) (\(t.state_label))")
-                                }
-                            }
-                        } label: {
-                            HStack {
-                                Text(wf.active_task_id.isEmpty
-                                     ? "Chưa có tác vụ quy trình"
-                                     : "\(wf.active_task_id): \(wf.active_task_title)")
-                                    .font(.system(size: 13.5, weight: .bold))
-                                    .foregroundStyle(BridgeTheme.textPrimary)
-                                    .lineLimit(1)
-                                Spacer()
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(BridgeTheme.textMuted)
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
-                            .background(BridgeTheme.bgSubtle)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(BridgeTheme.borderSubtle, lineWidth: 1)
-                            )
-                        }
-                        .disabled(primaryBusy || store.isActionBusy("select_task"))
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        // 1. Top Workflow Selector, Progress Header & Execution Controls (`Bridge V2 Workflow Review Screen-iphone.png`)
+                        topWorkflowProgressCard(primaryBusy: primaryBusy, isCancelling: isCancelling)
 
-                        // Status & Progress Pill
-                        HStack(spacing: 8) {
-                            StatusPill(
-                                text: wf.total_steps > 0
-                                    ? "\(wf.active_task_state_label) · \(wf.completed_steps)/\(wf.total_steps) bước"
-                                    : wf.control_label,
-                                tone: wf.active_task_state_tone
-                            )
-                            Spacer()
-                            if wf.is_paused {
-                                BusyActionButton(
-                                    title: "▶ Tiếp tục",
-                                    style: .outline,
-                                    isBusy: store.isActionBusy("wf_resume")
-                                ) {
-                                    store.dispatchCommand(busyKey: "wf_resume", action: "resume_orchestration")
-                                }
-                            } else if primaryBusy && !isCancelling {
-                                BusyActionButton(
-                                    title: "⏸ Tạm dừng",
-                                    style: .outline,
-                                    isBusy: store.isActionBusy("wf_pause")
-                                ) {
-                                    store.dispatchCommand(busyKey: "wf_pause", action: "pause_orchestration")
-                                }
-                            }
-                        }
-
-                        // Execution Mode + Primary Run Button + Red `⏹ Hủy` Button
-                        HStack(spacing: 8) {
-                            Menu {
-                                ForEach(executionModes, id: \.id) { mode in
-                                    Button {
-                                        store.dispatchCommand(
-                                            busyKey: "wf_mode",
-                                            action: "set_execution_mode",
-                                            payload: ["mode": .string(mode.id)]
-                                        )
-                                    } label: {
-                                        HStack {
-                                            Text(mode.label)
-                                            if wf.execution_mode == mode.id {
-                                                Image(systemName: "checkmark")
-                                            }
-                                        }
-                                    }
+                        // 2. Clickable Warning Banner (`⚠️ Đang chờ bạn xử lý bước X.`) -> jumps directly to the blocked / needs-reverify step!
+                        if !wf.attention_callout.isEmpty && !wf.attention_task_id.isEmpty {
+                            Button {
+                                Haptics.tapLight()
+                                expandedStepTaskIds.insert(wf.attention_task_id)
+                                withAnimation(.easeInOut(duration: 0.24)) {
+                                    scrollProxy.scrollTo("orig_step_\(wf.attention_task_id)", anchor: .top)
                                 }
                             } label: {
-                                HStack(spacing: 4) {
-                                    Text(wf.execution_mode_label)
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(BridgeTheme.textPrimary)
-                                        .lineLimit(1)
-                                    Image(systemName: "chevron.down")
-                                        .font(.system(size: 9.5, weight: .bold))
-                                        .foregroundStyle(BridgeTheme.textMuted)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                                .background(BridgeTheme.bgSurface)
-                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .stroke(BridgeTheme.borderStrong, lineWidth: 1)
-                                )
-                            }
-                            .disabled(primaryBusy || store.isActionBusy("wf_mode"))
-
-                            Spacer(minLength: 2)
-
-                            BusyActionButton(
-                                title: wf.run_button_label.isEmpty ? "▶ Chạy Bước" : wf.run_button_label,
-                                busyTitle: wf.action_busy_label.isEmpty ? "Đang xử lý..." : wf.action_busy_label,
-                                style: .primaryBlue,
-                                isBusy: primaryBusy,
-                                isEnabled: wf.can_run_primary && !primaryBusy
-                            ) {
-                                store.dispatchCommand(
-                                    busyKey: "wf_run_primary",
-                                    action: "run_primary_step"
-                                )
-                            }
-
-                            if primaryBusy || wf.is_paused || isCancelling {
-                                BusyActionButton(
-                                    title: "⏹ Hủy",
-                                    busyTitle: "Đang hủy...",
-                                    style: .danger,
-                                    isBusy: isCancelling,
-                                    isEnabled: !isCancelling
-                                ) {
-                                    store.cancelLocalAndRemote(
-                                        busyKey: "wf_run_primary",
-                                        remoteCancelAction: "cancel_orchestration"
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Server-Driven Dynamic Root-Cause / Permission / Stop Banner (or legacy fallback)
-                    if let dynamicBanner = wf.banner {
-                        serverDrivenBannerCard(dynamicBanner, primaryBusy: primaryBusy)
-                    } else if !wf.banner_text.isEmpty {
-                        contextualBannerCard(primaryBusy: primaryBusy)
-                    }
-
-                    // Vertical Connected DAG Step Cards
-                    if wf.active_task_steps.isEmpty {
-                        BridgeCard {
-                            Text("Chưa có sơ đồ DAG nào đang mở")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(BridgeTheme.textPrimary)
-                            Text("Sang tab Tương tác, bật 'Lập kế hoạch: BẬT' và nhắn yêu cầu cho Codex để tạo quy trình tự động.")
-                                .font(.system(size: 13))
-                                .foregroundStyle(BridgeTheme.textSecondary)
-                        }
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(Array(wf.active_task_steps.enumerated()), id: \.element.id) { idx, step in
-                                Button {
-                                    Haptics.tapLight()
-                                    inspectedStep = step
-                                } label: {
-                                    WorkflowStepCardView(step: step)
-                                }
-                                .buttonStyle(.plain)
-
-                                if idx + 1 < wf.active_task_steps.count {
-                                    VStack(spacing: 0) {
-                                        Rectangle()
-                                            .fill(BridgeTheme.borderStrong)
-                                            .frame(width: 2, height: 14)
-                                        Image(systemName: "arrowtriangle.down.fill")
-                                            .font(.system(size: 8))
-                                            .foregroundStyle(BridgeTheme.borderStrong)
+                                HStack(spacing: 10) {
+                                    ZStack {
+                                        Circle()
+                                            .fill(BridgeTheme.amber)
+                                            .frame(width: 24, height: 24)
+                                        Text("!")
+                                            .font(.system(size: 13, weight: .heavy))
+                                            .foregroundStyle(.white)
                                     }
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 2)
+
+                                    Text(wf.attention_callout)
+                                        .font(.system(size: 13.5, weight: .bold))
+                                        .foregroundStyle(Color(red: 0.45, green: 0.24, blue: 0.04))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .multilineTextAlignment(.leading)
+
+                                    Spacer(minLength: 4)
+
+                                    Image(systemName: "arrow.down.circle.fill")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(BridgeTheme.amber)
+                                }
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 11)
+                                .background(BridgeTheme.amberSoft)
+                                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                        .stroke(BridgeTheme.amberBorder, lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        // 3. Preserved Server-Driven / Contextual Action Controls (Write approval, Codex DA2, Reassessment, Acceptance, VCP)
+                        if let dynamicBanner = wf.banner {
+                            serverDrivenBannerCard(dynamicBanner, primaryBusy: primaryBusy)
+                        } else if !wf.banner_text.isEmpty {
+                            contextualBannerCard(primaryBusy: primaryBusy)
+                        }
+
+                        // 4. Vertical Single-Column Original-Step Tree (`Bridge V2 Workflow Review Screen-iphone.png`)
+                        if !wf.original_steps.isEmpty {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(wf.original_steps.enumerated()), id: \.element.id) { idx, step in
+                                    let isLast = (idx + 1 == wf.original_steps.count)
+                                    OriginalStepVerticalRowView(
+                                        store: store,
+                                        step: step,
+                                        isExpanded: expandedStepTaskIds.contains(step.task_id),
+                                        isTurnHistoryExpanded: expandedTurnHistoryTaskIds.contains(step.task_id),
+                                        isFixProposalOpen: openFixProposalTaskIds.contains(step.task_id),
+                                        isLastStep: isLast,
+                                        onToggleExpand: {
+                                            Haptics.tapLight()
+                                            if expandedStepTaskIds.contains(step.task_id) {
+                                                expandedStepTaskIds.remove(step.task_id)
+                                            } else {
+                                                expandedStepTaskIds.insert(step.task_id)
+                                            }
+                                        },
+                                        onToggleTurnHistory: {
+                                            Haptics.tapLight()
+                                            if expandedTurnHistoryTaskIds.contains(step.task_id) {
+                                                expandedTurnHistoryTaskIds.remove(step.task_id)
+                                            } else {
+                                                expandedTurnHistoryTaskIds.insert(step.task_id)
+                                            }
+                                        },
+                                        onToggleFixProposal: {
+                                            // Read-only view: NEVER grants permissions or runs any step!
+                                            Haptics.tapLight()
+                                            if openFixProposalTaskIds.contains(step.task_id) {
+                                                openFixProposalTaskIds.remove(step.task_id)
+                                            } else {
+                                                openFixProposalTaskIds.insert(step.task_id)
+                                            }
+                                        },
+                                        onInspectTurn: { turn in
+                                            Haptics.tapLight()
+                                            inspectedTurnSelection = InspectedTurnSelection(
+                                                stepNumber: step.step_number,
+                                                stepTitle: step.title,
+                                                stepTargetPaths: step.target_paths,
+                                                turn: turn
+                                            )
+                                        }
+                                    )
+                                    .id("orig_step_\(step.task_id)")
+                                }
+                            }
+                        } else if wf.active_task_steps.isEmpty {
+                            BridgeCard {
+                                Text("Chưa có quy trình nào đang mở")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(BridgeTheme.textPrimary)
+                                Text("Sang tab Tương tác, bật 'Lập kế hoạch: BẬT' và nhắn yêu cầu cho Codex để tạo quy trình tự động.")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(BridgeTheme.textSecondary)
+                            }
+                        } else {
+                            // Defensive fallback if talking to an older PC daemon without `original_steps`
+                            VStack(spacing: 10) {
+                                ForEach(wf.active_task_steps) { legacyStep in
+                                    Button {
+                                        Haptics.tapLight()
+                                        inspectedLegacyStep = legacyStep
+                                    } label: {
+                                        WorkflowStepCardView(step: legacyStep)
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }
+                    }
+                    .padding(14)
+                }
+                .background(BridgeTheme.bgShell)
+                .refreshable {
+                    await store.forceFullRefresh()
+                }
+                .onAppear {
+                    if !applyPendingFocusedStepIfNeeded(scrollProxy: scrollProxy) {
+                        initializeDefaultExpandedStepIfNeeded(for: groupKey)
                     }
                 }
-                .padding(14)
-            }
-            .background(BridgeTheme.bgShell)
-            .refreshable {
-                await store.forceFullRefresh()
+                .onChange(of: groupKey) { newKey in
+                    if !applyPendingFocusedStepIfNeeded(scrollProxy: scrollProxy) {
+                        initializeDefaultExpandedStepIfNeeded(for: newKey)
+                    }
+                }
+                .onChange(of: store.pendingFocusTaskSeq) { _ in
+                    _ = applyPendingFocusedStepIfNeeded(scrollProxy: scrollProxy)
+                }
+                .onChange(of: wf.active_task_id) { _ in
+                    _ = applyPendingFocusedStepIfNeeded(scrollProxy: scrollProxy)
+                }
             }
         }
-        .sheet(item: $inspectedStep) { step in
+        .sheet(item: $inspectedTurnSelection) { sel in
+            TurnReportSheetView(store: store, initialSelection: sel)
+                .presentationDetents([.fraction(0.78), .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $inspectedLegacyStep) { step in
             StepInspectorSheetView(store: store, operationId: step.operation_id, initialStep: step)
                 .presentationDetents([.fraction(0.76), .large])
                 .presentationDragIndicator(.visible)
@@ -239,6 +228,226 @@ struct WorkflowsView: View {
             }
         } message: {
             Text(pendingConfirmedAction?.confirm_prompt ?? "")
+        }
+    }
+
+    /// Prioritizes an explicitly tapped notification step or "Mở bước" target over `wf.attention_task_id`,
+    /// both across workflow group switches and within the current group, and scrolls it into view.
+    @discardableResult
+    private func applyPendingFocusedStepIfNeeded(scrollProxy: ScrollViewProxy) -> Bool {
+        let target = store.pendingFocusTaskId
+        guard !target.isEmpty else { return false }
+        guard wf.original_steps.contains(where: { $0.task_id == target }) else { return false }
+        store.pendingFocusTaskId = ""
+        let currentKey = "\(store.state.active_project_id)::\(wf.original_steps.first?.task_id ?? wf.active_task_id)"
+        initializedGroupKey = currentKey
+        expandedStepTaskIds = [target]
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            withAnimation(.easeInOut(duration: 0.24)) {
+                scrollProxy.scrollTo("orig_step_\(target)", anchor: .top)
+            }
+        }
+        return true
+    }
+
+    private func initializeDefaultExpandedStepIfNeeded(for groupKey: String) {
+        guard groupKey != initializedGroupKey, !wf.original_steps.isEmpty else { return }
+        initializedGroupKey = groupKey
+        // Expand ONLY the attention step (or active step) initially, while keeping turn history collapsed by default!
+        if !wf.attention_task_id.isEmpty {
+            expandedStepTaskIds = [wf.attention_task_id]
+        } else if !wf.active_task_id.isEmpty {
+            expandedStepTaskIds = [wf.active_task_id]
+        } else if let first = wf.original_steps.first {
+            expandedStepTaskIds = [first.task_id]
+        }
+        expandedTurnHistoryTaskIds.removeAll()
+        openFixProposalTaskIds.removeAll()
+    }
+
+    @ViewBuilder
+    private func topWorkflowProgressCard(primaryBusy: Bool, isCancelling: Bool) -> some View {
+        let displayTitle = !wf.workflow_group_title.isEmpty
+            ? wf.workflow_group_title
+            : (wf.active_task_title.isEmpty ? "Chưa có quy trình đang chọn" : wf.active_task_title)
+        let ratio: CGFloat = wf.total_steps > 0
+            ? min(1.0, max(0.0, CGFloat(wf.completed_steps) / CGFloat(wf.total_steps)))
+            : 0.0
+
+        BridgeCard(padding: 13) {
+            // 1. Task / Group Selector Dropdown
+            Menu {
+                ForEach(wf.tasks) { t in
+                    Button {
+                        store.dispatchCommand(
+                            busyKey: "select_task",
+                            action: "select_task",
+                            payload: ["task_id": .string(t.task_id)]
+                        )
+                    } label: {
+                        Text("\(t.task_id): \(t.title) (\(t.state_label))")
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(wf.active_task_id.isEmpty
+                         ? "Quy trình: Chưa chọn"
+                         : "Quy trình: \(wf.active_task_id) — \(wf.active_task_title)")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(BridgeTheme.textPrimary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(BridgeTheme.textMuted)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .background(BridgeTheme.bgSubtle)
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .stroke(BridgeTheme.borderSubtle, lineWidth: 1)
+                )
+            }
+            .disabled(primaryBusy || store.isActionBusy("select_task"))
+
+            // 2. Group Title + Original-Step Progress (`X/Y bước đạt kiểm tra`) + Green Progress Bar
+            HStack(alignment: .top, spacing: 11) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(BridgeTheme.primaryBlueSoft)
+                        .frame(width: 40, height: 40)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .stroke(BridgeTheme.primaryBlueBorder, lineWidth: 1)
+                        )
+                    Image(systemName: "square.3.layers.3d")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(BridgeTheme.primaryBlue)
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(displayTitle)
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(BridgeTheme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 8) {
+                        Text("\(wf.completed_steps)/\(wf.total_steps) bước đạt kiểm tra")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundStyle(wf.completed_steps > 0 ? BridgeTheme.emerald : BridgeTheme.textSecondary)
+
+                        Spacer(minLength: 4)
+
+                        if !wf.active_task_state_label.isEmpty {
+                            StatusPill(text: wf.active_task_state_label, tone: wf.active_task_state_tone)
+                        }
+                    }
+
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(BridgeTheme.bgSubtle)
+                                .frame(height: 7)
+                            Capsule()
+                                .fill(BridgeTheme.emerald)
+                                .frame(width: geo.size.width * ratio, height: 7)
+                        }
+                    }
+                    .frame(height: 7)
+                }
+            }
+            .padding(.top, 2)
+
+            // 3. Execution Mode + Run / Pause / Cancel Controls (preserved 100%)
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(executionModes, id: \.id) { mode in
+                        Button {
+                            store.dispatchCommand(
+                                busyKey: "wf_mode",
+                                action: "set_execution_mode",
+                                payload: ["mode": .string(mode.id)]
+                            )
+                        } label: {
+                            HStack {
+                                Text(mode.label)
+                                if wf.execution_mode == mode.id {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(wf.execution_mode_label)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(BridgeTheme.textPrimary)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(BridgeTheme.textMuted)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(BridgeTheme.bgSurface)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(BridgeTheme.borderStrong, lineWidth: 1)
+                    )
+                }
+                .disabled(primaryBusy || store.isActionBusy("wf_mode"))
+
+                Spacer(minLength: 2)
+
+                if wf.is_paused {
+                    BusyActionButton(
+                        title: "▶ Tiếp tục",
+                        style: .outline,
+                        isBusy: store.isActionBusy("wf_resume")
+                    ) {
+                        store.dispatchCommand(busyKey: "wf_resume", action: "resume_orchestration")
+                    }
+                } else if primaryBusy && !isCancelling {
+                    BusyActionButton(
+                        title: "⏸ Tạm dừng",
+                        style: .outline,
+                        isBusy: store.isActionBusy("wf_pause")
+                    ) {
+                        store.dispatchCommand(busyKey: "wf_pause", action: "pause_orchestration")
+                    }
+                }
+
+                BusyActionButton(
+                    title: wf.run_button_label.isEmpty ? "▶ Chạy Bước" : wf.run_button_label,
+                    busyTitle: wf.action_busy_label.isEmpty ? "Đang xử lý..." : wf.action_busy_label,
+                    style: .primaryBlue,
+                    isBusy: primaryBusy,
+                    isEnabled: wf.can_run_primary && !primaryBusy
+                ) {
+                    store.dispatchCommand(
+                        busyKey: "wf_run_primary",
+                        action: "run_primary_step"
+                    )
+                }
+
+                if primaryBusy || wf.is_paused || isCancelling {
+                    BusyActionButton(
+                        title: "⏹ Hủy",
+                        busyTitle: "Đang hủy...",
+                        style: .danger,
+                        isBusy: isCancelling,
+                        isEnabled: !isCancelling
+                    ) {
+                        store.cancelLocalAndRemote(
+                            busyKey: "wf_run_primary",
+                            remoteCancelAction: "cancel_orchestration"
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -286,6 +495,7 @@ struct WorkflowsView: View {
                 Text(banner.title.isEmpty ? "Trạng thái quy trình" : banner.title)
                     .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(palette.fg)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if !banner.body.isEmpty {
@@ -345,7 +555,6 @@ struct WorkflowsView: View {
                 .foregroundStyle(fg)
                 .fixedSize(horizontal: false, vertical: true)
 
-            // Context-specific action buttons (all protected by `< 16ms` busy-lock!)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     if wf.can_fast_accept_verified {
@@ -527,6 +736,720 @@ struct WorkflowsView: View {
     }
 }
 
+// MARK: - Single-Column Vertical Workflow Tree Row (`Bridge V2 Workflow Review Screen-iphone.png`)
+
+struct OriginalStepVerticalRowView: View {
+    @ObservedObject var store: MobileSyncStore
+    let step: MobileOriginalStepDto
+    let isExpanded: Bool
+    let isTurnHistoryExpanded: Bool
+    let isFixProposalOpen: Bool
+    let isLastStep: Bool
+    let onToggleExpand: () -> Void
+    let onToggleTurnHistory: () -> Void
+    let onToggleFixProposal: () -> Void
+    let onInspectTurn: (MobileWorkflowTurnDto) -> Void
+
+    private var railColor: Color {
+        switch step.status_tone {
+        case "green": return BridgeTheme.emerald
+        case "amber": return BridgeTheme.amber
+        case "red": return BridgeTheme.dangerRed
+        case "blue": return BridgeTheme.primaryBlue
+        default: return BridgeTheme.borderStrong
+        }
+    }
+
+    private var cardBorderColor: Color {
+        if step.needs_attention || step.needs_reverify {
+            return BridgeTheme.amberBorder
+        }
+        if isExpanded {
+            return BridgeTheme.primaryBlueBorder
+        }
+        return BridgeTheme.borderSubtle
+    }
+
+    private var latestTurnForReport: MobileWorkflowTurnDto? {
+        if !step.latest_turn_id.isEmpty,
+           let matched = step.turns.first(where: { $0.turn_id == step.latest_turn_id }) {
+            return matched
+        }
+        return step.turns.last
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            // Left Vertical Timeline Rail + Status Node Circle
+            VStack(spacing: 0) {
+                ZStack {
+                    if step.counts_as_passed {
+                        Circle()
+                            .fill(BridgeTheme.emerald)
+                            .frame(width: 18, height: 18)
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(.white)
+                    } else if step.needs_attention || step.needs_reverify {
+                        Circle()
+                            .fill(BridgeTheme.amberSoft)
+                            .frame(width: 18, height: 18)
+                            .overlay(
+                                Circle().stroke(BridgeTheme.amber, lineWidth: 2.5)
+                            )
+                    } else if step.status_kind == "running" || step.status_kind == "turn_finished" {
+                        Circle()
+                            .fill(BridgeTheme.primaryBlueSoft)
+                            .frame(width: 18, height: 18)
+                            .overlay(
+                                Circle().stroke(BridgeTheme.primaryBlue, lineWidth: 2.5)
+                            )
+                    } else {
+                        Circle()
+                            .fill(BridgeTheme.bgSurface)
+                            .frame(width: 16, height: 16)
+                            .overlay(
+                                Circle().stroke(BridgeTheme.borderStrong, lineWidth: 2)
+                            )
+                    }
+                }
+                .padding(.top, 18)
+
+                if !isLastStep {
+                    Rectangle()
+                        .fill(step.counts_as_passed ? BridgeTheme.emerald.opacity(0.55) : BridgeTheme.borderStrong)
+                        .frame(width: 2)
+                        .frame(maxHeight: .infinity)
+                }
+            }
+            .frame(width: 20)
+
+            // Right Step Card (Expands inline with wrapped title + wrapped status + collapsed-by-default turn history!)
+            VStack(alignment: .leading, spacing: 10) {
+                // Header Row (Step Number + Wrapping Step Title + Wrapping Status Badge + Expand Chevron)
+                Button(action: onToggleExpand) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(alignment: .top, spacing: 9) {
+                            let badgePalette = BridgeTheme.toneColors(step.status_tone)
+                            Text("\(step.step_number)")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(badgePalette.fg)
+                                .frame(width: 27, height: 27)
+                                .background(badgePalette.bg)
+                                .clipShape(Circle())
+                                .overlay(Circle().stroke(badgePalette.border, lineWidth: 1))
+
+                            // Multi-line wrapping step title (never clips or forces 1 line when narrow!)
+                            Text(step.title)
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(BridgeTheme.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .multilineTextAlignment(.leading)
+
+                            Spacer(minLength: 4)
+
+                            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundStyle(BridgeTheme.textMuted)
+                                .padding(.top, 6)
+                        }
+
+                        // Wrapping status row (`Đạt kiểm tra`, `Cần bạn xử lý`, `Cần kiểm tra lại`, `Đã nghiệm thu`, `Lượt đã hoàn tất`, `Đang chờ`)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) {
+                                WrappingStepStatusBadge(label: step.status_label, tone: step.status_tone)
+                                if step.activity_count > 0 {
+                                    Text("\(step.activity_count) lượt hoạt động")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(BridgeTheme.textMuted)
+                                }
+                                Spacer(minLength: 0)
+                            }
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                WrappingStepStatusBadge(label: step.status_label, tone: step.status_tone)
+                                if step.activity_count > 0 {
+                                    Text("\(step.activity_count) lượt hoạt động")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(BridgeTheme.textMuted)
+                                }
+                            }
+                        }
+                        .padding(.leading, 36)
+                    }
+                }
+                .buttonStyle(.plain)
+
+                // Inline Expanded Step Details (`Bridge V2 Workflow Review Screen-iphone.png`)
+                if isExpanded {
+                    Divider().overlay(BridgeTheme.borderSubtle)
+
+                    // 1. Colored Result / Issue Callout Box (`Kết quả`, `Ảnh hưởng`, `Việc cần làm`, + `Lịch sử nghiệm thu` if `Cần kiểm tra lại`)
+                    let issueTone = step.needs_attention ? "red" : step.status_tone
+                    let boxPalette = BridgeTheme.toneColors(issueTone)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: step.needs_attention ? "exclamationmark.triangle.fill"
+                                  : step.needs_reverify ? "arrow.triangle.2.circlepath.circle.fill"
+                                  : step.counts_as_passed ? "checkmark.seal.fill"
+                                  : "info.circle.fill")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(boxPalette.fg)
+                                .padding(.top, 1)
+
+                            Text(step.issue_headline)
+                                .font(.system(size: 13.2, weight: .bold))
+                                .foregroundStyle(boxPalette.fg)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        if !step.issue_detail.isEmpty {
+                            Text(step.issue_detail)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(BridgeTheme.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        if !step.impact_summary.isEmpty {
+                            Text("Ảnh hưởng: \(step.impact_summary)")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(BridgeTheme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        if !step.prior_acceptance_note.isEmpty {
+                            Text(step.prior_acceptance_note)
+                                .font(.system(size: 11.8, weight: .semibold))
+                                .foregroundStyle(BridgeTheme.primaryBlue)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        if !step.action_needed.isEmpty {
+                            Text("Việc cần làm: \(step.action_needed)")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(boxPalette.fg)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(boxPalette.bg)
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(boxPalette.border, lineWidth: 1)
+                    )
+
+                    // 2. "Xem đề nghị sửa" Button — ONLY shown when `step.has_fix_proposal` is true!
+                    // Viewing is 100% read-only: NEVER grants permissions and NEVER executes a step!
+                    if step.has_fix_proposal && !step.fix_proposal_text.isEmpty {
+                        Button(action: onToggleFixProposal) {
+                            HStack(spacing: 7) {
+                                Image(systemName: "link")
+                                    .font(.system(size: 12.5, weight: .bold))
+                                Text(isFixProposalOpen ? "Ẩn đề nghị sửa" : "Xem đề nghị sửa")
+                                    .font(.system(size: 13, weight: .bold))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(BridgeTheme.primaryBlue)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+
+                        if isFixProposalOpen {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Đề nghị sửa (Chỉ đọc — thao tác xem không cấp quyền hay tự chạy bước):")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(BridgeTheme.primaryBlue)
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                Style3BFormattedDocumentView(
+                                    store: store,
+                                    documentId: "fix_prop_\(step.task_id)",
+                                    rawText: step.fix_proposal_text,
+                                    isError: false
+                                )
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(BridgeTheme.primaryBlueSoft)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(BridgeTheme.primaryBlueBorder, lineWidth: 1)
+                            )
+                        }
+                    }
+
+                    // 3. Actor · Timestamp + "Mở báo cáo" for the step's diagnostic/latest turn
+                    HStack(spacing: 6) {
+                        Image(systemName: "person")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(BridgeTheme.textSecondary)
+
+                        Text(step.turns.isEmpty
+                             ? "Phụ trách: \(step.latest_actor) · Chưa có lượt chạy"
+                             : "\(step.latest_actor) · Có kết quả lúc \(step.latest_time_label)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(BridgeTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Spacer(minLength: 4)
+
+                        if let latestTurn = latestTurnForReport {
+                            Button {
+                                onInspectTurn(latestTurn)
+                            } label: {
+                                Text("Mở báo cáo")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(BridgeTheme.primaryBlue)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(BridgeTheme.primaryBlueSoft)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    // 4. Quick focus button if user wants to switch active orchestration control to this step
+                    if store.state.workflows.active_task_id != step.task_id {
+                        Button {
+                            store.dispatchCommand(
+                                busyKey: "select_task_\(step.task_id)",
+                                action: "select_task",
+                                payload: ["task_id": .string(step.task_id)]
+                            )
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "scope")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Text("Chọn bước này làm tác vụ điều khiển trên PC")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .foregroundStyle(BridgeTheme.primaryBlue)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.state.workflows.action_busy)
+                    }
+
+                    // 5. Collapsed-by-default Turn History (`Xem N lượt hoạt động ▾`)
+                    if !step.turns.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Button(action: onToggleTurnHistory) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "list.bullet")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(BridgeTheme.textSecondary)
+                                    Text(isTurnHistoryExpanded
+                                         ? "Ẩn \(step.turns.count) lượt hoạt động"
+                                         : "Xem \(step.turns.count) lượt hoạt động")
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundStyle(BridgeTheme.textPrimary)
+                                    Spacer()
+                                    Image(systemName: isTurnHistoryExpanded ? "chevron.up" : "chevron.down")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(BridgeTheme.textMuted)
+                                }
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 9)
+                                .background(BridgeTheme.bgSubtle)
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .stroke(BridgeTheme.borderSubtle, lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            if isTurnHistoryExpanded {
+                                VStack(spacing: 7) {
+                                    ForEach(step.turns) { turn in
+                                        Button {
+                                            onInspectTurn(turn)
+                                        } label: {
+                                            TurnHistoryRowCard(turn: turn)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(BridgeTheme.bgSurface)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(cardBorderColor, lineWidth: (step.needs_attention || step.needs_reverify || isExpanded) ? 1.4 : 1)
+            )
+            .padding(.bottom, 10)
+        }
+    }
+}
+
+struct WrappingStepStatusBadge: View {
+    let label: String
+    let tone: String
+
+    private var iconName: String {
+        switch tone.lowercased() {
+        case "green": return "checkmark.circle.fill"
+        case "amber": return "exclamationmark.triangle.fill"
+        case "red": return "xmark.octagon.fill"
+        case "blue": return "gearshape.2.fill"
+        default: return "clock"
+        }
+    }
+
+    var body: some View {
+        let c = BridgeTheme.toneColors(tone)
+        HStack(spacing: 5) {
+            Image(systemName: iconName)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(c.fg)
+            Text(label)
+                .font(.system(size: 11.8, weight: .bold))
+                .foregroundStyle(c.fg)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(c.bg)
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .stroke(c.border, lineWidth: 1)
+        )
+    }
+}
+
+struct TurnHistoryRowCard: View {
+    let turn: MobileWorkflowTurnDto
+
+    private var iconName: String {
+        switch turn.outcome_tone.lowercased() {
+        case "green": return "checkmark.circle.fill"
+        case "red": return "xmark.circle.fill"
+        case "amber": return "exclamationmark.circle.fill"
+        case "blue": return "play.circle.fill"
+        default: return "minus.circle"
+        }
+    }
+
+    var body: some View {
+        let palette = BridgeTheme.toneColors(turn.outcome_tone)
+
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: iconName)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(palette.fg)
+                    .padding(.top, 1)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(turn.time_label) · \(turn.action_label)")
+                        .font(.system(size: 12.8, weight: .bold))
+                        .foregroundStyle(BridgeTheme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text(turn.operation_id.isEmpty
+                         ? turn.slot_name
+                         : "\(turn.slot_name) · \(turn.operation_id)")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(BridgeTheme.textMuted)
+                }
+
+                Spacer(minLength: 4)
+
+                StatusPill(text: turn.outcome_label, tone: turn.outcome_tone)
+            }
+
+            if !turn.headline.isEmpty {
+                Text(turn.headline)
+                    .font(.system(size: 11.8))
+                    .foregroundStyle(BridgeTheme.textSecondary)
+                    .lineLimit(2)
+                    .padding(.leading, 20)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(BridgeTheme.bgSubtle)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(BridgeTheme.borderSubtle, lineWidth: 1)
+        )
+    }
+}
+
+// MARK: - Turn Report Bottom Sheet (Opens Exact Report & Exact Recorded Timestamp of Old or New Turn)
+
+struct TurnReportSheetView: View {
+    @ObservedObject var store: MobileSyncStore
+    let initialSelection: WorkflowsView.InspectedTurnSelection
+    @Environment(\.dismiss) private var dismiss
+    @State private var showViReport: Bool = true
+    @State private var showTechDetails: Bool = false
+    @State private var fullPromptOverride: String? = nil
+    @State private var loadingFullPrompt: Bool = false
+
+    private var liveTurn: MobileWorkflowTurnDto {
+        if let step = store.state.workflows.original_steps.first(where: { $0.task_id == initialSelection.turn.task_id }),
+           let matched = step.turns.first(where: { $0.turn_id == initialSelection.turn.turn_id }) {
+            return matched
+        }
+        return initialSelection.turn
+    }
+
+    private var effectivePromptText: String {
+        fullPromptOverride ?? liveTurn.prompt_text
+    }
+
+    var body: some View {
+        let turn = liveTurn
+        let translateKey = turn.evidence_key
+        let translating = turn.is_translating || (!translateKey.isEmpty && store.isActionBusy("tr_turn_\(turn.turn_id)"))
+
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    // 1. Turn Timestamp & Outcome Summary Card
+                    BridgeCard {
+                        HStack(alignment: .top, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Bước \(initialSelection.stepNumber): \(initialSelection.stepTitle)")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(BridgeTheme.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                Text(turn.action_label)
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(BridgeTheme.textPrimary)
+                            }
+                            Spacer()
+                            WrappingStepStatusBadge(label: turn.outcome_label, tone: turn.outcome_tone)
+                        }
+
+                        Divider().overlay(BridgeTheme.borderSubtle)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Đặc vụ thực hiện: \(turn.slot_name)")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(BridgeTheme.textPrimary)
+
+                            if !turn.started_time_label.isEmpty && turn.started_time_label != turn.ended_time_label {
+                                Text("Thực thi lúc: \(turn.started_time_label) · Kết quả lúc: \(turn.ended_time_label)")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(BridgeTheme.textSecondary)
+                            } else {
+                                Text("Thời gian ghi nhận: \(turn.time_label)")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(BridgeTheme.textSecondary)
+                            }
+
+                            if !turn.operation_id.isEmpty {
+                                Text("Mã lượt: \(turn.operation_id) · Lần chạy #\(turn.attempt_index)")
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(BridgeTheme.textMuted)
+                            }
+                        }
+                    }
+
+                    // 2. Exact Turn Report (or Honest Missing-Data Notice — NEVER substitutes a newer turn's report!)
+                    BridgeCard {
+                        HStack {
+                            Text(turn.has_report ? "Báo cáo của lượt này" : "Tình trạng dữ liệu báo cáo")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(BridgeTheme.textPrimary)
+
+                            Spacer()
+
+                            if turn.has_report && !turn.report_text.isEmpty {
+                                if !translateKey.isEmpty {
+                                    Button {
+                                        if !turn.translated_report_vi.isEmpty {
+                                            showViReport.toggle()
+                                        } else {
+                                            showViReport = true
+                                            store.dispatchCommand(
+                                                busyKey: "tr_turn_\(turn.turn_id)",
+                                                action: "translate_text",
+                                                payload: [
+                                                    "source_key": .string(translateKey),
+                                                    "text": .string(turn.report_text)
+                                                ]
+                                            )
+                                        }
+                                    } label: {
+                                        Label(
+                                            translating
+                                                ? "Đang dịch..."
+                                                : (!turn.translated_report_vi.isEmpty && showViReport ? "Bản gốc" : "Dịch TV"),
+                                            systemImage: "globe"
+                                        )
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(translating)
+                                }
+
+                                Button {
+                                    let txt = (!turn.translated_report_vi.isEmpty && showViReport)
+                                        ? turn.translated_report_vi
+                                        : turn.report_text
+                                    store.copyToClipboard(txt)
+                                } label: {
+                                    Label("Chép", systemImage: "doc.on.doc")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+
+                        if !turn.translation_error.isEmpty && turn.translated_report_vi.isEmpty && !translating {
+                            Text("⚠️ Lỗi dịch TV: \(turn.translation_error)")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(BridgeTheme.dangerRed)
+                        }
+
+                        if !turn.has_report {
+                            Text(turn.missing_report_note.isEmpty
+                                 ? "Không có dữ liệu báo cáo riêng cho lượt lịch sử này."
+                                 : turn.missing_report_note)
+                                .font(.system(size: 12.8, weight: .medium))
+                                .foregroundStyle(BridgeTheme.amber)
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(BridgeTheme.amberSoft)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        } else {
+                            let repDisplay = (!turn.translated_report_vi.isEmpty && showViReport)
+                                ? turn.translated_report_vi
+                                : turn.report_text
+                            Style3BFormattedDocumentView(
+                                store: store,
+                                documentId: "turn_rep_\(turn.turn_id)_\(showViReport ? "vi" : "raw")",
+                                rawText: repDisplay,
+                                isError: turn.outcome_tone == "red"
+                            )
+                        }
+                    }
+
+                    // 3. Collapsible Technical Details (Routing, Target Files, Sent Technical Prompt)
+                    BridgeCard {
+                        DisclosureGroup(isExpanded: $showTechDetails) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                if !turn.routing_badge.isEmpty {
+                                    Text("Điều phối: \(turn.routing_badge)")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(BridgeTheme.primaryBlue)
+                                }
+                                if !initialSelection.stepTargetPaths.isEmpty {
+                                    Text("Tệp mục tiêu: \(initialSelection.stepTargetPaths.joined(separator: ", "))")
+                                        .font(.system(size: 11.8, design: .monospaced))
+                                        .foregroundStyle(BridgeTheme.textSecondary)
+                                }
+                                if !effectivePromptText.isEmpty {
+                                    BusyActionButton(
+                                        title: "📋 Chép Prompt kỹ thuật",
+                                        busyTitle: "Đang tải đủ Prompt...",
+                                        style: .outline,
+                                        isBusy: loadingFullPrompt,
+                                        fullWidth: true
+                                    ) {
+                                        if turn.prompt_truncated && fullPromptOverride == nil && !turn.operation_id.isEmpty {
+                                            fetchFullPromptIfNeeded(operationId: turn.operation_id, andCopy: true)
+                                        } else {
+                                            store.copyToClipboard(effectivePromptText)
+                                        }
+                                    }
+
+                                    Text(effectivePromptText)
+                                        .font(.system(size: 11.2, design: .monospaced))
+                                        .foregroundStyle(BridgeTheme.textSecondary)
+                                        .textSelection(.enabled)
+                                }
+                            }
+                            .padding(.top, 6)
+                        } label: {
+                            Text("Chi tiết kỹ thuật (Tệp, Model, Prompt)")
+                                .font(.system(size: 12.8, weight: .semibold))
+                                .foregroundStyle(BridgeTheme.textPrimary)
+                        }
+                        .onChange(of: showTechDetails) { expanded in
+                            if expanded && turn.prompt_truncated && fullPromptOverride == nil && !turn.operation_id.isEmpty {
+                                fetchFullPromptIfNeeded(operationId: turn.operation_id, andCopy: false)
+                            }
+                        }
+
+                        if turn.can_retry && !store.state.workflows.action_busy && !turn.operation_id.isEmpty {
+                            BusyActionButton(
+                                title: "↻ Chạy lại bước này",
+                                style: .primaryBlue,
+                                isBusy: store.isActionBusy("retry_\(turn.operation_id)"),
+                                fullWidth: true
+                            ) {
+                                store.dispatchCommand(
+                                    busyKey: "retry_\(turn.operation_id)",
+                                    action: "retry_step",
+                                    payload: ["operation_id": .string(turn.operation_id)]
+                                )
+                                dismiss()
+                            }
+                        }
+                    }
+                }
+                .padding(14)
+            }
+            .background(BridgeTheme.bgShell)
+            .navigationTitle("\(turn.time_label) · \(turn.action_label)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(BridgeTheme.textMuted)
+                    }
+                }
+            }
+        }
+    }
+
+    private func fetchFullPromptIfNeeded(operationId: String, andCopy: Bool) {
+        guard !loadingFullPrompt else { return }
+        loadingFullPrompt = true
+        store.dispatchCommand(
+            busyKey: "full_prompt_\(operationId)",
+            action: "read_artifact_detail",
+            payload: ["artifact_id": .string("prompt:\(operationId)")]
+        ) { resp in
+            loadingFullPrompt = false
+            if let full = resp.resolvedArtifactContentMd, !full.isEmpty {
+                fullPromptOverride = full
+                if andCopy {
+                    store.copyToClipboard(full)
+                }
+            } else if andCopy {
+                store.copyToClipboard(effectivePromptText)
+            }
+        }
+    }
+}
+
+// MARK: - Legacy Fallback Views (Preserved for backward compatibility)
+
 struct WorkflowStepCardView: View {
     let step: MobileWorkflowStepDto
 
@@ -564,7 +1487,6 @@ struct WorkflowStepCardView: View {
     }
 }
 
-/// iOS Bottom Sheet Inspector (`Bảng 2 - Phải` — Observes live `store` state + Style 3B Evidence + On-Demand Full Prompt)
 struct StepInspectorSheetView: View {
     @ObservedObject var store: MobileSyncStore
     let operationId: String
@@ -590,7 +1512,6 @@ struct StepInspectorSheetView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    // Concise Mission Box
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Nhiệm vụ bước này:")
                             .font(.system(size: 12, weight: .bold))
@@ -608,56 +1529,9 @@ struct StepInspectorSheetView: View {
                             .stroke(BridgeTheme.primaryBlueBorder, lineWidth: 1)
                     )
 
-                    // Adaptive Routing Read-Only Card (`CX1..CX4`)
-                    BridgeCard {
-                        Text("Điều phối thích ứng (Tự động khóa chọn tay)")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(BridgeTheme.textMuted)
-                        Text("\(step.complexity) · Model: \(step.model_tier.isEmpty ? "native" : step.model_tier) · Suy luận: \(step.effort.isEmpty ? "auto" : step.effort)")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(BridgeTheme.primaryBlue)
-                        if !step.routing_rationale.isEmpty {
-                            Text(step.routing_rationale)
-                                .font(.system(size: 12))
-                                .foregroundStyle(BridgeTheme.textSecondary)
-                        }
-                        if !step.target_paths.isEmpty {
-                            Text("Tệp mục tiêu: \(step.target_paths.joined(separator: ", "))")
-                                .font(.system(size: 12))
-                                .foregroundStyle(BridgeTheme.textMuted)
-                        }
-                    }
-
-                    // 7 Handover Gates (`HG-01..HG-07`)
-                    let gateOk = step.gate_blocker.isEmpty
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Circle()
-                                .fill(gateOk ? BridgeTheme.emerald : BridgeTheme.amber)
-                                .frame(width: 8, height: 8)
-                            Text("Đạt \(step.gates_passed) / \(max(7, step.gates_total)) Cổng Kiểm tra (HG-01..07)")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(gateOk ? BridgeTheme.emerald : BridgeTheme.amber)
-                        }
-                        if !step.gate_blocker.isEmpty {
-                            Text(step.gate_blocker)
-                                .font(.system(size: 12))
-                                .foregroundStyle(BridgeTheme.dangerRed)
-                        }
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(gateOk ? BridgeTheme.emeraldSoft : BridgeTheme.amberSoft)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(gateOk ? BridgeTheme.emeraldBorder : BridgeTheme.amberBorder, lineWidth: 1)
-                    )
-
-                    // Evidence Card (`3.600 B` default tunable limit + Style 3B + Live Translate + Copy)
                     BridgeCard {
                         HStack {
-                            Text("Bằng chứng / Kết quả (\(store.state.settings.evidence_handover_max_bytes) B)")
+                            Text("Bằng chứng / Kết quả")
                                 .font(.system(size: 12.5, weight: .bold))
                                 .foregroundStyle(BridgeTheme.textPrimary)
                             Spacer()
@@ -703,12 +1577,6 @@ struct StepInspectorSheetView: View {
                             }
                         }
 
-                        if !step.translation_error.isEmpty && step.translated_evidence_vi.isEmpty && !translating {
-                            Text("⚠️ Lỗi dịch TV: \(step.translation_error)")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(BridgeTheme.dangerRed)
-                        }
-
                         let evDisplay = (!step.translated_evidence_vi.isEmpty && showViEvidence)
                             ? step.translated_evidence_vi
                             : step.evidence_text
@@ -726,40 +1594,16 @@ struct StepInspectorSheetView: View {
                         }
                     }
 
-                    // Prompt Copy & Collapsible Technical Prompt (`PAM01` / `PAM02` — fetches 100% full prompt on demand if truncated)
                     BridgeCard {
-                        BusyActionButton(
-                            title: "📋 Chép Prompt (\(step.assembly_mode.isEmpty ? "PAM01" : step.assembly_mode))",
-                            busyTitle: "Đang tải đủ Prompt...",
-                            style: .outline,
-                            isBusy: loadingFullPrompt,
-                            isEnabled: !effectivePromptText.isEmpty,
-                            fullWidth: true
-                        ) {
-                            if step.prompt_truncated && fullPromptOverride == nil {
-                                fetchFullPromptIfNeeded(andCopy: true)
-                            } else {
-                                store.copyToClipboard(effectivePromptText)
-                            }
-                        }
-
                         if !effectivePromptText.isEmpty {
                             DisclosureGroup(isExpanded: $showPrompt) {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    if loadingFullPrompt {
-                                        ProgressView("Đang tải đầy đủ Prompt từ máy tính PC...")
-                                            .font(.system(size: 11.5))
-                                    }
-                                    Text(effectivePromptText)
-                                        .font(.system(size: 11.5, design: .monospaced))
-                                        .foregroundStyle(BridgeTheme.textSecondary)
-                                        .padding(.top, 6)
-                                        .textSelection(.enabled)
-                                }
+                                Text(effectivePromptText)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(BridgeTheme.textSecondary)
+                                    .padding(.top, 6)
+                                    .textSelection(.enabled)
                             } label: {
-                                Text(step.prompt_truncated && fullPromptOverride == nil
-                                     ? "Xem Prompt kỹ thuật đã gửi (Tải đầy đủ)"
-                                     : "Xem Prompt kỹ thuật đã gửi")
+                                Text("Xem Prompt kỹ thuật đã gửi")
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundStyle(BridgeTheme.textPrimary)
                             }
@@ -769,28 +1613,12 @@ struct StepInspectorSheetView: View {
                                 }
                             }
                         }
-
-                        if step.can_retry && !store.state.workflows.action_busy {
-                            BusyActionButton(
-                                title: "↻ Chạy lại bước này",
-                                style: .primaryBlue,
-                                isBusy: store.isActionBusy("retry_\(step.operation_id)"),
-                                fullWidth: true
-                            ) {
-                                store.dispatchCommand(
-                                    busyKey: "retry_\(step.operation_id)",
-                                    action: "retry_step",
-                                    payload: ["operation_id": .string(step.operation_id)]
-                                )
-                                dismiss()
-                            }
-                        }
                     }
                 }
                 .padding(14)
             }
             .background(BridgeTheme.bgShell)
-            .navigationTitle("Bước \(step.sequence_order): \(step.kind_label) · \(step.slot_name)")
+            .navigationTitle("Bước \(step.sequence_order): \(step.kind_label)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
