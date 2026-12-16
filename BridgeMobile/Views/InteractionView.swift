@@ -853,9 +853,9 @@ struct ChatMessageRow: View {
 
     @ViewBuilder
     private func agentHeaderView(
-        accent: (bg: Color, border: Color, fg: Color),
+        accent: (fg: Color, bg: Color, border: Color),
         timeText: String,
-        verdict: Style3BVerdict?,
+        verdict: Style3BVerdictBadge?,
         isCopied: Bool,
         translateKey: String,
         translating: Bool
@@ -914,7 +914,7 @@ struct ChatMessageRow: View {
     }
 
     @ViewBuilder
-    private func authorBadgeView(accent: (bg: Color, border: Color, fg: Color), singleLine: Bool) -> some View {
+    private func authorBadgeView(accent: (fg: Color, bg: Color, border: Color), singleLine: Bool) -> some View {
         Text(msg.author.isEmpty ? msg.slot_id.capitalized : msg.author)
             .font(.system(size: 11.5, weight: .bold))
             .foregroundStyle(accent.fg)
@@ -997,7 +997,7 @@ struct ChatMessageRow: View {
     }
 
     @ViewBuilder
-    private func verdictBadgeView(_ v: Style3BVerdict) -> some View {
+    private func verdictBadgeView(_ v: Style3BVerdictBadge) -> some View {
         let vp = BridgeTheme.toneColors(v.tone)
         HStack(spacing: 3.5) {
             Image(systemName: v.iconName)
