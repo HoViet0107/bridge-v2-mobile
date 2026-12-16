@@ -154,7 +154,7 @@ struct WorkflowsView: View {
                             }
                         } else if wf.active_task_steps.isEmpty {
                             BridgeCard {
-                                Text("Chưa có quy trình nào đang mở")
+                                Text(wf.tasks.isEmpty ? "Không còn quy trình nào chờ xử lý" : "Chưa có quy trình nào đang mở")
                                     .font(.system(size: 14, weight: .bold))
                                     .foregroundStyle(BridgeTheme.textPrimary)
                                 Text("Sang tab Tương tác, bật 'Lập kế hoạch: BẬT' và nhắn yêu cầu cho Codex để tạo quy trình tự động.")
@@ -275,23 +275,27 @@ struct WorkflowsView: View {
             : 0.0
 
         BridgeCard(padding: 13) {
-            // 1. Task / Group Selector Dropdown
+            // 1. Task / Group Selector Dropdown (only pending tasks appear in selector)
             Menu {
-                ForEach(wf.tasks) { t in
-                    Button {
-                        store.dispatchCommand(
-                            busyKey: "select_task",
-                            action: "select_task",
-                            payload: ["task_id": .string(t.task_id)]
-                        )
-                    } label: {
-                        Text("\(t.task_id): \(t.title) (\(t.state_label))")
+                if wf.tasks.isEmpty {
+                    Text("Không còn quy trình nào chờ xử lý")
+                } else {
+                    ForEach(wf.tasks) { t in
+                        Button {
+                            store.dispatchCommand(
+                                busyKey: "select_task",
+                                action: "select_task",
+                                payload: ["task_id": .string(t.task_id)]
+                            )
+                        } label: {
+                            Text("\(t.task_id): \(t.title) (\(t.state_label))")
+                        }
                     }
                 }
             } label: {
                 HStack(spacing: 6) {
                     Text(wf.active_task_id.isEmpty
-                         ? "Quy trình: Chưa chọn"
+                         ? (wf.tasks.isEmpty ? "Không còn quy trình nào chờ xử lý" : "Quy trình: Chưa chọn")
                          : "Quy trình: \(wf.active_task_id) — \(wf.active_task_title)")
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(BridgeTheme.textPrimary)

@@ -11,7 +11,8 @@ struct AgentsView: View {
         ("hydrogen", "Hydrogen"),
         ("neon", "Neon"),
         ("carbon", "Carbon"),
-        ("flexible", "Flex")
+        ("flexible", "Flex"),
+        ("agent6", "Agent 6")
     ]
 
     private var currentSlot: MobileSlotDto? {

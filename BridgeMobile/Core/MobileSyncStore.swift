@@ -19,9 +19,28 @@ final class MobileSyncStore: ObservableObject {
 
     // Navigation & UI Selection
     @Published var selectedTab: Int = 0                 // 0: Tương tác, 1: Quy trình, 2: Đặc vụ, 3: Thành phẩm, 4: Cài đặt
-    @Published var selectedChannel: String = "group"    // "group" | "codex" | "hydrogen" | "neon" | "carbon" | "flexible"
+    @Published var selectedChannel: String = "group" {  // "group" | "codex" | "hydrogen" | "neon" | "carbon" | "flexible" | "agent6"
+        didSet {
+            if selectedChannel != "group" && callSubagentMode {
+                callSubagentMode = false
+            }
+        }
+    }
     @Published var selectedAgentSlotId: String = "neon"
-    @Published var askCodexForPlan: Bool = true
+    @Published var askCodexForPlan: Bool = false {
+        didSet {
+            if askCodexForPlan && callSubagentMode {
+                callSubagentMode = false
+            }
+        }
+    }
+    @Published var callSubagentMode: Bool = false {
+        didSet {
+            if callSubagentMode && askCodexForPlan {
+                askCodexForPlan = false
+            }
+        }
+    }
     @Published var showPairingSheet: Bool = false
 
     // Authoritative Synchronized State
@@ -171,7 +190,7 @@ final class MobileSyncStore: ObservableObject {
             selectedTab = pageIdx
         }
         if let slotStr = params["slot"], let slotIdx = Int(slotStr) {
-            let ids = ["codex", "hydrogen", "neon", "carbon", "flexible"]
+            let ids = ["codex", "hydrogen", "neon", "carbon", "flexible", "agent6"]
             if (0..<ids.count).contains(slotIdx) {
                 selectedChannel = ids[slotIdx]
                 selectedAgentSlotId = ids[slotIdx]
@@ -965,7 +984,7 @@ final class MobileSyncStore: ObservableObject {
         } else if (0...4).contains(page) {
             selectedTab = page
             if page == 0 {
-                let ids = ["codex", "hydrogen", "neon", "carbon", "flexible"]
+                let ids = ["codex", "hydrogen", "neon", "carbon", "flexible", "agent6"]
                 if (0..<ids.count).contains(slot) {
                     selectedChannel = ids[slot]
                 } else if slot == -1 {

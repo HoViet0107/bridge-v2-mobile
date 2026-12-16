@@ -125,7 +125,8 @@ struct InteractionView: View {
         ("hydrogen", "Hydrogen"),
         ("neon", "Neon"),
         ("carbon", "Carbon"),
-        ("flexible", "Flex")
+        ("flexible", "Flex"),
+        ("agent6", "Agent 6")
     ]
 
     private var activeMessages: [MobileChatMessageDto] {
@@ -444,6 +445,32 @@ struct InteractionView: View {
                         )
                     }
                     .buttonStyle(.plain)
+
+                    if store.selectedChannel == "group" {
+                        Button {
+                            Haptics.tapLight()
+                            store.callSubagentMode.toggle()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "bolt.horizontal.circle")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Text(store.callSubagentMode ? "Gọi agent con: BẬT" : "Gọi agent con: TẮT")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            .foregroundStyle(store.callSubagentMode ? BridgeTheme.primaryBlue : BridgeTheme.textSecondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(store.callSubagentMode ? BridgeTheme.primaryBlueSoft : BridgeTheme.bgSubtle)
+                            .clipShape(Capsule())
+                            .overlay(
+                                Capsule().stroke(
+                                    store.callSubagentMode ? BridgeTheme.primaryBlueBorder : BridgeTheme.borderSubtle,
+                                    lineWidth: 1
+                                )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
                 } else if let s = targetSendingSlot {
                     StatusPill(
                         text: "\(s.display_name) · \(s.is_connected ? "Đã kết nối" : "Chưa kết nối")",
@@ -517,7 +544,8 @@ struct InteractionView: View {
                         payload: [
                             "target": .string(store.selectedChannel),
                             "text": .string(textToSend),
-                            "ask_plan": .bool(isCodexRoute && store.askCodexForPlan)
+                            "ask_plan": .bool(isCodexRoute && store.askCodexForPlan),
+                            "call_subagent": .bool(store.selectedChannel == "group" && store.callSubagentMode)
                         ]
                     )
                 } label: {
@@ -553,7 +581,10 @@ struct ChatMessageRow: View {
     @State private var reportDetailsExpanded: Bool = false
 
     var body: some View {
-        let timeText = msg.sent_time_label.isEmpty ? "Không rõ giờ" : msg.sent_time_label
+        let isEn = store.state.language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "en"
+        let timeText = msg.sent_time_label.isEmpty
+            ? (isEn ? "Unknown date/time" : "Không rõ ngày giờ")
+            : msg.sent_time_label
         if msg.sender_kind == "you" {
             // User bubble aligned RIGHT in Messenger `#2563EB` blue
             HStack {
@@ -571,14 +602,18 @@ struct ChatMessageRow: View {
                         Text("Bạn · \(timeText)")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(BridgeTheme.textMuted)
+                            .multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
                         Button {
                             store.copyToClipboard(msg.body, messageUid: msg.message_uid)
                         } label: {
                             Text(store.copiedMessageUid == msg.message_uid ? "✓ Đã chép" : "Chép")
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(BridgeTheme.textSecondary)
+                                .fixedSize()
                         }
                         .buttonStyle(.plain)
+                        .layoutPriority(1)
                     }
                 }
             }
@@ -600,107 +635,15 @@ struct ChatMessageRow: View {
 
             HStack {
                 VStack(alignment: .leading, spacing: 10) {
-                    // Header row: colored Agent role badge + real timestamp + Translate/Copy + Verdict Badge
-                    HStack(spacing: 6) {
-                        Text(msg.author.isEmpty ? msg.slot_id.capitalized : msg.author)
-                            .font(.system(size: 11.5, weight: .bold))
-                            .foregroundStyle(accent.fg)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(accent.bg)
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(accent.border, lineWidth: 1))
-
-                        Text(timeText)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(BridgeTheme.textMuted)
-                            .lineLimit(1)
-
-                        if parsed3B.verdict == nil && !msg.model_badge.isEmpty {
-                            Text(msg.model_badge)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(BridgeTheme.textSecondary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(BridgeTheme.bgSubtle)
-                                .clipShape(Capsule())
-                                .lineLimit(1)
-                        }
-
-                        // Translate button (`🌐 Dịch TV` — >= 34pt touch target)
-                        if !msg.body.isEmpty && !msg.streaming {
-                            Button {
-                                if !msg.translated_vi.isEmpty {
-                                    showVietnameseTranslation.toggle()
-                                } else {
-                                    showVietnameseTranslation = true
-                                    store.dispatchCommand(
-                                        busyKey: "tr_\(msg.message_uid)",
-                                        action: "translate_text",
-                                        payload: [
-                                            "source_key": .string(translateKey),
-                                            "text": .string(msg.body)
-                                        ]
-                                    )
-                                }
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "globe")
-                                        .font(.system(size: 11))
-                                    Text(translating ? "Đang dịch..." : (!msg.translated_vi.isEmpty && showVietnameseTranslation ? "Bản gốc" : "Dịch TV"))
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                }
-                                .foregroundStyle(BridgeTheme.primaryBlue)
-                                .padding(.horizontal, 9)
-                                .frame(minHeight: 34)
-                                .background(BridgeTheme.primaryBlueSoft)
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(translating)
-                        }
-
-                        // Copy button (`📋 Chép` — >= 34pt touch target)
-                        Button {
-                            let contentToCopy = (!msg.translated_vi.isEmpty && showVietnameseTranslation)
-                                ? msg.translated_vi
-                                : msg.body
-                            store.copyToClipboard(contentToCopy, messageUid: msg.message_uid)
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: 10.5))
-                                Text(isCopied ? "Đã chép" : "Chép")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                            }
-                            .foregroundStyle(isCopied ? BridgeTheme.emerald : BridgeTheme.textSecondary)
-                            .padding(.horizontal, 9)
-                            .frame(minHeight: 34)
-                            .background(isCopied ? BridgeTheme.emeraldSoft : BridgeTheme.bgSubtle)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-
-                        Spacer(minLength: 2)
-
-                        // Style 3B Top-Right Verdict Pill (`✓ PASS` / `✓ APPROVE` / `↻ REVISE` / `BLOCKED`)
-                        if let v = parsed3B.verdict {
-                            let vp = BridgeTheme.toneColors(v.tone)
-                            HStack(spacing: 3.5) {
-                                Image(systemName: v.iconName)
-                                    .font(.system(size: 10, weight: .bold))
-                                Text(v.displayText)
-                                    .font(.system(size: 11, weight: .bold))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(vp.fg)
-                            .padding(.horizontal, 8.5)
-                            .padding(.vertical, 4)
-                            .background(vp.bg)
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(vp.border, lineWidth: 1))
-                        }
-                    }
+                    // Header adapts cleanly when author is long, date+time is shown, or Dynamic Type is large
+                    agentHeaderView(
+                        accent: accent,
+                        timeText: timeText,
+                        verdict: parsed3B.verdict,
+                        isCopied: isCopied,
+                        translateKey: translateKey,
+                        translating: translating
+                    )
 
                     // Translation error inline banner (if sidecar translator failed)
                     if !msg.translation_error.isEmpty && msg.translated_vi.isEmpty && !translating {
@@ -906,6 +849,169 @@ struct ChatMessageRow: View {
                 Spacer(minLength: 10)
             }
         }
+    }
+
+    @ViewBuilder
+    private func agentHeaderView(
+        accent: (bg: Color, border: Color, fg: Color),
+        timeText: String,
+        verdict: Style3BVerdict?,
+        isCopied: Bool,
+        translateKey: String,
+        translating: Bool
+    ) -> some View {
+        ViewThatFits(in: .horizontal) {
+            // Single-row compact layout when author + date/time + buttons fit without truncation
+            HStack(spacing: 6) {
+                authorBadgeView(accent: accent, singleLine: true)
+                Text(timeText)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(BridgeTheme.textMuted)
+                    .fixedSize()
+                if verdict == nil && !msg.model_badge.isEmpty {
+                    modelBadgeView(singleLine: true)
+                }
+                if !msg.body.isEmpty && !msg.streaming {
+                    translateButton(translateKey: translateKey, translating: translating)
+                        .fixedSize()
+                }
+                copyButton(isCopied: isCopied)
+                    .fixedSize()
+                Spacer(minLength: 2)
+                if let v = verdict {
+                    verdictBadgeView(v)
+                        .fixedSize()
+                }
+            }
+
+            // Two-row fallback for long agent names, wider date+time, or large Dynamic Type
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top, spacing: 6) {
+                    authorBadgeView(accent: accent, singleLine: false)
+                    Spacer(minLength: 4)
+                    if let v = verdict {
+                        verdictBadgeView(v)
+                            .fixedSize()
+                    } else if !msg.model_badge.isEmpty {
+                        modelBadgeView(singleLine: false)
+                    }
+                }
+                HStack(spacing: 6) {
+                    Text(timeText)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(BridgeTheme.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    if !msg.body.isEmpty && !msg.streaming {
+                        translateButton(translateKey: translateKey, translating: translating)
+                            .fixedSize()
+                    }
+                    copyButton(isCopied: isCopied)
+                        .fixedSize()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func authorBadgeView(accent: (bg: Color, border: Color, fg: Color), singleLine: Bool) -> some View {
+        Text(msg.author.isEmpty ? msg.slot_id.capitalized : msg.author)
+            .font(.system(size: 11.5, weight: .bold))
+            .foregroundStyle(accent.fg)
+            .lineLimit(singleLine ? 1 : 2)
+            .fixedSize(horizontal: singleLine, vertical: !singleLine)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(accent.bg)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(accent.border, lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private func modelBadgeView(singleLine: Bool) -> some View {
+        Text(msg.model_badge)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(BridgeTheme.textSecondary)
+            .lineLimit(singleLine ? 1 : 2)
+            .fixedSize(horizontal: singleLine, vertical: !singleLine)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(BridgeTheme.bgSubtle)
+            .clipShape(Capsule())
+    }
+
+    @ViewBuilder
+    private func translateButton(translateKey: String, translating: Bool) -> some View {
+        Button {
+            if !msg.translated_vi.isEmpty {
+                showVietnameseTranslation.toggle()
+            } else {
+                showVietnameseTranslation = true
+                store.dispatchCommand(
+                    busyKey: "tr_\(msg.message_uid)",
+                    action: "translate_text",
+                    payload: [
+                        "source_key": .string(translateKey),
+                        "text": .string(msg.body)
+                    ]
+                )
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "globe")
+                    .font(.system(size: 11))
+                Text(translating ? "Đang dịch..." : (!msg.translated_vi.isEmpty && showVietnameseTranslation ? "Bản gốc" : "Dịch TV"))
+                    .font(.system(size: 11.5, weight: .semibold))
+            }
+            .foregroundStyle(BridgeTheme.primaryBlue)
+            .padding(.horizontal, 9)
+            .frame(minHeight: 34)
+            .background(BridgeTheme.primaryBlueSoft)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(translating)
+    }
+
+    @ViewBuilder
+    private func copyButton(isCopied: Bool) -> some View {
+        Button {
+            let contentToCopy = (!msg.translated_vi.isEmpty && showVietnameseTranslation)
+                ? msg.translated_vi
+                : msg.body
+            store.copyToClipboard(contentToCopy, messageUid: msg.message_uid)
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 10.5))
+                Text(isCopied ? "Đã chép" : "Chép")
+                    .font(.system(size: 11.5, weight: .semibold))
+            }
+            .foregroundStyle(isCopied ? BridgeTheme.emerald : BridgeTheme.textSecondary)
+            .padding(.horizontal, 9)
+            .frame(minHeight: 34)
+            .background(isCopied ? BridgeTheme.emeraldSoft : BridgeTheme.bgSubtle)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func verdictBadgeView(_ v: Style3BVerdict) -> some View {
+        let vp = BridgeTheme.toneColors(v.tone)
+        HStack(spacing: 3.5) {
+            Image(systemName: v.iconName)
+                .font(.system(size: 10, weight: .bold))
+            Text(v.displayText)
+                .font(.system(size: 11, weight: .bold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(vp.fg)
+        .padding(.horizontal, 8.5)
+        .padding(.vertical, 4)
+        .background(vp.bg)
+        .clipShape(Capsule())
+        .overlay(Capsule().stroke(vp.border, lineWidth: 1))
     }
 }
 
