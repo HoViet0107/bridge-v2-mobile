@@ -1,172 +1,182 @@
 import AVFoundation
 import SwiftUI
-import UIKit
 
+/// Screen 20B: Light Theme QR & Tailscale PIN Pairing Sheet (`BridgeMobile`)
 struct PairingScannerView: View {
     @ObservedObject var store: MobileSyncStore
     @Environment(\.dismiss) private var dismiss
 
-    @State private var hostInput: String = ""
-    @State private var portInput: String = "47821"
-    @State private var pinInput: String = ""
-    @State private var scannedNonce: String = ""
+    @State private var manualHost: String = ""
+    @State private var manualPort: String = "47821"
+    @State private var manualPin: String = ""
+    @State private var parsedNonce: String = ""
     @State private var cameraAuthorized: Bool = false
+    @State private var lastScannedRaw: String = ""
 
     var body: some View {
+        let conn = BridgeTheme.connectionPalette(store.connectionBadge)
+
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    // Camera QR Viewfinder (`Bảng 4 - Trái`)
-                    BridgeCard(padding: 12) {
+                    // Light Theme Camera QR Viewfinder Frame
+                    BridgeCard(background: BridgeTheme.bgSurface) {
                         ZStack {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(BridgeTheme.bgSubtle)
+                                .frame(height: 235)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .stroke(BridgeTheme.primaryBlueBorder, lineWidth: 1.5)
+                                )
+
                             if cameraAuthorized {
                                 QRCodeCameraRepresentable { rawCode in
                                     handleScannedQR(rawCode)
                                 }
-                                .frame(height: 230)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .frame(height: 235)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(BridgeTheme.primaryBlue, lineWidth: 2)
+                                        .padding(28)
+                                )
                             } else {
                                 VStack(spacing: 10) {
                                     Image(systemName: "qrcode.viewfinder")
-                                        .font(.system(size: 46, weight: .light))
-                                        .foregroundStyle(BridgeTheme.primaryBlue)
-                                    Text("Mở Bridge V2 trên PC -> Cài đặt -> 2. Kết nối")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(BridgeTheme.textPrimary)
-                                    Text("Hướng camera iPhone 13 vào mã QR trên màn hình PC hoặc nhập IP Tailscale + mã PIN 6 số bên dưới.")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(BridgeTheme.textSecondary)
+                                        .font(.system(size: 40, weight: .light))
+                                        .foregroundColor(BridgeTheme.primaryBlue)
+                                    Text("Cấp quyền Camera để quét QR hoặc nhập IP Tailscale + mã PIN bên dưới.")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(BridgeTheme.textSecondary)
                                         .multilineTextAlignment(.center)
+                                        .padding(.horizontal, 20)
                                 }
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 200)
-                                .background(BridgeTheme.bgSubtle)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             }
+                        }
 
-                            if !hostInput.isEmpty {
-                                VStack {
-                                    Text("\(hostInput):\(portInput)")
-                                        .font(.system(size: 12, weight: .bold, design: .monospaced))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(Color.black.opacity(0.68))
-                                        .clipShape(Capsule())
-                                        .padding(.top, 10)
-                                    Spacer()
+                        Text("Mở Bridge V2 trên Windows PC → Cài đặt → Kết nối điện thoại để lấy mã QR hoặc mã PIN 6 số.")
+                            .font(.system(size: 12))
+                            .foregroundColor(BridgeTheme.textSecondary)
+                    }
+
+                    // Current Connection Status Card (Accurate ConnectionPalette)
+                    if let ep = store.endpoint {
+                        BridgeCard(background: conn.bg, border: conn.border) {
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(conn.dot)
+                                    .frame(width: 9, height: 9)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Đang ghép với: \(ep.pcName)")
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundColor(BridgeTheme.textPrimary)
+                                    Text("\(conn.label) · \(ep.host):\(ep.port)")
+                                        .font(.system(size: 12, design: .monospaced))
+                                        .foregroundColor(conn.fg)
                                 }
+                                Spacer()
                             }
                         }
                     }
 
-                    // 6-Digit PIN Display Pills + Manual Tailscale IP Fallback
-                    BridgeCard {
-                        Text("Xác thực Ghép đôi Tailscale WireGuard")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(BridgeTheme.textPrimary)
+                    // Manual Tailscale Host + PIN Pairing Form (Light Theme)
+                    BridgeCard(background: BridgeTheme.bgSurface) {
+                        Text("Ghép nối bằng IP Tailscale & Mã PIN")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(BridgeTheme.textPrimary)
 
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Địa chỉ IP Tailscale của máy tính PC (100.x.y.z)")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(BridgeTheme.textSecondary)
-                            HStack(spacing: 8) {
-                                TextField("100.88.14.22", text: $hostInput)
-                                    .keyboardType(.numbersAndPunctuation)
-                                    .autocorrectionDisabled()
+                        VStack(alignment: .leading, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Địa chỉ IP Tailscale của PC")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(BridgeTheme.textSecondary)
+                                TextField("Ví dụ: 100.80.12.34", text: $manualHost)
+                                    .keyboardType(.URL)
                                     .textInputAutocapitalization(.never)
+                                    .disableAutocorrection(true)
                                     .font(.system(size: 14, design: .monospaced))
-                                    .padding(10)
-                                    .background(BridgeTheme.bgSubtle)
-                                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-
-                                TextField("47821", text: $portInput)
-                                    .keyboardType(.numberPad)
-                                    .font(.system(size: 14, design: .monospaced))
-                                    .frame(width: 82)
-                                    .padding(10)
-                                    .background(BridgeTheme.bgSubtle)
-                                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    .padding(11)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(BridgeTheme.bgSubtle))
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(BridgeTheme.borderSubtle, lineWidth: 1))
                             }
-                        }
 
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Mã PIN 6 chữ số hiển thị trên PC")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(BridgeTheme.textSecondary)
-                            TextField("482-915", text: $pinInput)
-                                .keyboardType(.numberPad)
-                                .font(.system(size: 20, weight: .bold, design: .monospaced))
-                                .multilineTextAlignment(.center)
-                                .padding(11)
-                                .background(BridgeTheme.bgSubtle)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .stroke(BridgeTheme.borderStrong, lineWidth: 1)
-                                )
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Cổng đồng bộ")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(BridgeTheme.textSecondary)
+                                    TextField("47821", text: $manualPort)
+                                        .keyboardType(.numberPad)
+                                        .font(.system(size: 14, design: .monospaced))
+                                        .padding(11)
+                                        .background(RoundedRectangle(cornerRadius: 10).fill(BridgeTheme.bgSubtle))
+                                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(BridgeTheme.borderSubtle, lineWidth: 1))
+                                }
+                                .frame(width: 115)
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Mã PIN 6 số")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(BridgeTheme.textSecondary)
+                                    TextField("000000", text: $manualPin)
+                                        .keyboardType(.numberPad)
+                                        .font(.system(size: 15, weight: .bold, design: .monospaced))
+                                        .padding(11)
+                                        .background(RoundedRectangle(cornerRadius: 10).fill(BridgeTheme.bgSubtle))
+                                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(BridgeTheme.borderSubtle, lineWidth: 1))
+                                }
+                            }
                         }
 
                         BusyActionButton(
-                            title: "✓ Xác thực & Ghép đôi ngay",
-                            busyTitle: "Đang xác thực Tailscale...",
+                            title: "Ghép nối với PC",
+                            busyTitle: "Đang xác thực mã PIN...",
+                            icon: "link.badge.plus",
                             style: .primaryBlue,
                             isBusy: store.isActionBusy("pair_pc"),
+                            isEnabled: !manualHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                && !manualPin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                             fullWidth: true
                         ) {
-                            let port = Int(portInput.trimmingCharacters(in: .whitespaces)) ?? 47821
                             Task {
+                                let portNum = Int(manualPort.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 47821
                                 await store.pairWithPC(
-                                    host: hostInput,
-                                    port: port,
-                                    pin: pinInput,
-                                    nonce: scannedNonce
+                                    host: manualHost.trimmingCharacters(in: .whitespacesAndNewlines),
+                                    port: portNum,
+                                    pin: manualPin.trimmingCharacters(in: .whitespacesAndNewlines),
+                                    nonce: parsedNonce
                                 )
                             }
                         }
                     }
 
-                    if let ep = store.endpoint {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label("Đã xác thực Tailscale WireGuard (\(ep.pcName))", systemImage: "checkmark.shield.fill")
-                                .font(.system(size: 13.5, weight: .bold))
-                                .foregroundStyle(BridgeTheme.emerald)
-                            Text("IP: \(ep.host):\(ep.port) · Đồng bộ tức thời seq #\(store.lastSeqId)")
-                                .font(.system(size: 12))
-                                .foregroundStyle(BridgeTheme.emerald)
+                    if let prov = store.provisioningStatus {
+                        BridgeCard(background: BridgeTheme.bgSurface) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "clock.badge.checkmark")
+                                    .foregroundColor(prov.daysRemaining <= 1 ? BridgeTheme.dangerRed : BridgeTheme.amber)
+                                Text(prov.warningBannerText ?? prov.statusSummaryText)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundColor(BridgeTheme.textSecondary)
+                            }
                         }
-                        .padding(13)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(BridgeTheme.emeraldSoft)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(BridgeTheme.emeraldBorder, lineWidth: 1)
-                        )
                     }
                 }
                 .padding(14)
             }
-            .background(BridgeTheme.bgShell)
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Ghép đôi Máy tính PC")
+            .background(BridgeTheme.bgCanvas)
+            .navigationTitle("Ghép nối Bridge PC (20B)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItem(placement: .cancellationAction) {
                     Button("Đóng") { dismiss() }
-                }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Xong") {
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    }
-                    .font(.system(size: 14, weight: .semibold))
                 }
             }
             .onAppear {
                 if let ep = store.endpoint {
-                    hostInput = ep.host
-                    portInput = String(ep.port)
+                    manualHost = ep.host
+                    manualPort = "\(ep.port)"
                 }
                 checkCameraPermission()
             }
@@ -190,26 +200,26 @@ struct PairingScannerView: View {
 
     private func handleScannedQR(_ raw: String) {
         guard let parsed = PairingQRPayload.parse(from: raw) else { return }
-        guard scannedNonce != parsed.nonce || pinInput != parsed.pin else { return }
-        Haptics.notifySuccess()
-        portInput = String(parsed.port)
-        pinInput = parsed.pin
-        scannedNonce = parsed.nonce
+        guard raw != lastScannedRaw else { return }
+        lastScannedRaw = raw
+        Haptics.tapLight()
+        manualPort = "\(parsed.port)"
+        manualPin = parsed.pin
+        parsedNonce = parsed.nonce
 
         let isLoopbackQR = (parsed.host == "127.0.0.1" || parsed.host.lowercased() == "localhost")
         if !isLoopbackQR {
-            hostInput = parsed.host
-        } else if hostInput == "127.0.0.1" || hostInput.lowercased() == "localhost" {
-            hostInput = ""
+            manualHost = parsed.host
+        } else if let ep = store.endpoint, !ep.host.isEmpty {
+            manualHost = ep.host
         }
 
-        let targetHost = hostInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetHost = manualHost.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !targetHost.isEmpty else {
-            Task { @MainActor in
-                store.showToast("Đã nhận mã PIN từ QR. Hãy nhập IP Tailscale của máy tính (100.x.y.z) rồi bấm Ghép đôi.", tone: "blue")
-            }
+            store.showToast("Đã nhận mã PIN từ QR. Hãy nhập IP Tailscale của máy tính (100.x.y.z) rồi bấm Ghép nối.", tone: "blue")
             return
         }
+
         Task {
             await store.pairWithPC(
                 host: targetHost,

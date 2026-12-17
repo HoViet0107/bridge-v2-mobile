@@ -6,142 +6,194 @@ struct SettingsView: View {
     @ObservedObject var store: MobileSyncStore
 
     var body: some View {
+        let conn = BridgeTheme.connectionPalette(store.connectionBadge)
+
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    // Top PC Host Summary Card (`Bảng 5 - Trái`)
-                    BridgeCard {
+            VStack(spacing: 0) {
+                TopSyncHeaderBar(store: store)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
                         HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Máy chủ PC: \(store.endpoint?.pcName ?? store.state.pc_name)")
-                                    .font(.system(size: 14.5, weight: .bold))
-                                    .foregroundStyle(BridgeTheme.textPrimary)
-                                if let ep = store.endpoint {
-                                    Text("● Đã đồng bộ Tailscale (\(ep.host) · seq #\(store.lastSeqId))")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(BridgeTheme.emerald)
-                                } else {
-                                    Text("● Chưa ghép đôi — chạm để quét mã QR trên PC")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(BridgeTheme.amber)
-                                }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Cài đặt")
+                                    .font(.system(size: 22, weight: .bold))
+                                    .foregroundColor(BridgeTheme.textPrimary)
+                                Text("Đồng bộ 1:1 với Bridge V2 trên Windows PC")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(BridgeTheme.textSecondary)
                             }
                             Spacer()
-                            if store.endpoint == nil {
-                                Button("Quét QR") {
-                                    store.showPairingSheet = true
+                        }
+
+                        // Fixed P0 A17: Real Connection Status Card using ConnectionBadgeState (never fake green!)
+                        BridgeCard(background: BridgeTheme.bgSurface, border: conn.border) {
+                            HStack(spacing: 12) {
+                                Circle()
+                                    .fill(conn.bg)
+                                    .frame(width: 44, height: 44)
+                                    .overlay(
+                                        Image(systemName: store.endpoint == nil ? "qrcode.viewfinder" : "desktopcomputer")
+                                            .font(.system(size: 18, weight: .semibold))
+                                            .foregroundColor(conn.fg)
+                                    )
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Máy chủ PC: \(store.endpoint?.pcName ?? store.state.pc_name)")
+                                        .font(.system(size: 14.5, weight: .bold))
+                                        .foregroundColor(BridgeTheme.textPrimary)
+                                    HStack(spacing: 5) {
+                                        Circle().fill(conn.dot).frame(width: 7, height: 7)
+                                        Text(store.endpoint.map { "\(conn.label) · \($0.host):\($0.port)" } ?? conn.label)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundColor(conn.fg)
+                                    }
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
+
+                                Spacer(minLength: 4)
+
+                                Button {
+                                    BridgeTheme.tapLight()
+                                    store.showPairingSheet = true
+                                } label: {
+                                    Text(store.endpoint == nil ? "Quét QR" : "Đổi QR")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .frame(minHeight: 36)
+                                        .background(Capsule().fill(BridgeTheme.primaryBlue))
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
+
+                        // Section 1: Kết nối & Chung (19)
+                        settingsSectionCard(title: "Kết nối & Tùy chỉnh chung") {
+                            settingsNavRow(
+                                index: 1,
+                                icon: "gearshape",
+                                tint: BridgeTheme.textSecondary,
+                                title: "1. Tổng quan",
+                                subtitle: "Giao diện Sáng, Tiếng Việt, Âm báo",
+                                destination: Settings01GeneralView(store: store)
+                            )
+                            Divider().padding(.leading, 48)
+                            settingsNavRow(
+                                index: 10,
+                                icon: "bell.badge",
+                                tint: BridgeTheme.primaryBlue,
+                                title: "Thông báo & Giờ yên tĩnh",
+                                subtitle: "Phân loại N1–N4, Lịch im lặng 23:00–07:00",
+                                destination: NotificationDetailedSettingsView(store: store)
+                            )
+                            Divider().padding(.leading, 48)
+                            settingsNavRow(
+                                index: 2,
+                                icon: "arrow.triangle.2.circlepath.circle",
+                                tint: BridgeTheme.primaryBlue,
+                                title: "2. Kết nối & Đồng bộ",
+                                subtitle: "Tailscale QR, Thông báo đẩy, Hạn mức 5h/Tuần",
+                                destination: Settings02ConnectionsView(store: store)
+                            )
+                            Divider().padding(.leading, 48)
+                            settingsNavRow(
+                                index: 6,
+                                icon: "folder",
+                                tint: BridgeTheme.primaryBlue,
+                                title: "6. Không gian làm việc",
+                                subtitle: "Dự án PC & SQLite WAL",
+                                destination: Settings06WorkspaceView(store: store)
+                            )
+                        }
+
+                        // Section 2: Agent & Quy trình (Fixed A13: 6 Slot)
+                        settingsSectionCard(title: "Đặc vụ, Quy trình & Thành phẩm") {
+                            settingsNavRow(
+                                index: 3,
+                                icon: "cpu",
+                                tint: BridgeTheme.primaryBlue,
+                                title: "3. Đặc vụ (6 Slot)",
+                                subtitle: "Codex, Hydrogen, Neon, Carbon, Con & Agent 6",
+                                destination: Settings03AgentsView(store: store)
+                            )
+                            Divider().padding(.leading, 48)
+                            settingsNavRow(
+                                index: 4,
+                                icon: "point.3.connected.trianglepath.dotted",
+                                tint: BridgeTheme.primaryBlue,
+                                title: "4. Quy trình",
+                                subtitle: "Giới hạn \(store.state.settings.evidence_handover_max_bytes) B, Ngưỡng tái đánh giá",
+                                destination: Settings04WorkflowView(store: store)
+                            )
+                            Divider().padding(.leading, 48)
+                            settingsNavRow(
+                                index: 5,
+                                icon: "shippingbox",
+                                tint: BridgeTheme.amber,
+                                title: "5. Thành phẩm (.bridge)",
+                                subtitle: "Thư mục kế hoạch & .gitignore",
+                                destination: Settings05ArtifactsView(store: store)
+                            )
+                        }
+
+                        // Section 3: An toàn, Ngân sách & Hệ thống
+                        settingsSectionCard(title: "An toàn, Ngân sách & Hệ thống") {
+                            settingsNavRow(
+                                index: 7,
+                                icon: "gauge.with.dots.needle.67percent",
+                                tint: BridgeTheme.amber,
+                                title: "7. Thực thi & Ngân sách",
+                                subtitle: "Trần dùng chung 5 / 5 / 3 / 3 / 2",
+                                destination: Settings07ExecutionView(store: store)
+                            )
+                            Divider().padding(.leading, 48)
+                            settingsNavRow(
+                                index: 8,
+                                icon: "lock.shield",
+                                tint: BridgeTheme.amber,
+                                title: "8. Bảo mật & VCP",
+                                subtitle: "Phân quyền DA0–DA4, Khóa SoD",
+                                destination: Settings08SecurityView(store: store)
+                            )
+                            Divider().padding(.leading, 48)
+                            settingsNavRow(
+                                index: 9,
+                                icon: "wrench.and.screwdriver",
+                                tint: BridgeTheme.textSecondary,
+                                title: "9. Nâng cao & Khóa cứng",
+                                subtitle: "Nhật ký \(store.state.settings.max_retained_journal_rows) dòng, 5 nhóm bất biến",
+                                destination: Settings09AdvancedView(store: store)
+                            )
+                        }
                     }
-
-                    // All 9 Settings Categories List (`1/9` .. `9/9`)
-                    VStack(spacing: 0) {
-                        settingsNavRow(
-                            index: 1,
-                            icon: "gearshape",
-                            tint: BridgeTheme.textSecondary,
-                            title: "1. Tổng quan",
-                            subtitle: "Giao diện Sáng, Tiếng Việt, Âm báo",
-                            destination: Settings01GeneralView(store: store)
-                        )
-                        Divider().padding(.leading, 48)
-
-                        settingsNavRow(
-                            index: 2,
-                            icon: "arrow.triangle.2.circlepath.circle",
-                            tint: BridgeTheme.primaryBlue,
-                            title: "2. Kết nối & Đồng bộ",
-                            subtitle: "Tailscale QR, Thông báo < 0,5s, Hạn mức 5h/Tuần",
-                            destination: Settings02ConnectionsView(store: store)
-                        )
-                        Divider().padding(.leading, 48)
-
-                        settingsNavRow(
-                            index: 3,
-                            icon: "cpu",
-                            tint: BridgeTheme.primaryBlue,
-                            title: "3. Đặc vụ (5 Slot)",
-                            subtitle: "Codex, Hydrogen, Neon, Carbon, Flex",
-                            destination: Settings03AgentsView(store: store)
-                        )
-                        Divider().padding(.leading, 48)
-
-                        settingsNavRow(
-                            index: 4,
-                            icon: "point.3.connected.trianglepath.dotted",
-                            tint: BridgeTheme.primaryBlue,
-                            title: "4. Quy trình",
-                            subtitle: "Giới hạn \(store.state.settings.evidence_handover_max_bytes) B, Ngưỡng tái đánh giá",
-                            destination: Settings04WorkflowView(store: store)
-                        )
-                        Divider().padding(.leading, 48)
-
-                        settingsNavRow(
-                            index: 5,
-                            icon: "shippingbox",
-                            tint: BridgeTheme.amber,
-                            title: "5. Thành phẩm (.bridge)",
-                            subtitle: "Thư mục kế hoạch & .gitignore",
-                            destination: Settings05ArtifactsView(store: store)
-                        )
-                        Divider().padding(.leading, 48)
-
-                        settingsNavRow(
-                            index: 6,
-                            icon: "folder",
-                            tint: BridgeTheme.primaryBlue,
-                            title: "6. Không gian làm việc",
-                            subtitle: "Dự án PC & SQLite WAL",
-                            destination: Settings06WorkspaceView(store: store)
-                        )
-                        Divider().padding(.leading, 48)
-
-                        settingsNavRow(
-                            index: 7,
-                            icon: "gauge.with.dots.needle.67percent",
-                            tint: BridgeTheme.amber,
-                            title: "7. Thực thi & Ngân sách",
-                            subtitle: "Trần 5 / 5 / 3 / 3 / 2",
-                            destination: Settings07ExecutionView(store: store)
-                        )
-                        Divider().padding(.leading, 48)
-
-                        settingsNavRow(
-                            index: 8,
-                            icon: "lock.shield",
-                            tint: BridgeTheme.amber,
-                            title: "8. Bảo mật & VCP",
-                            subtitle: "Phân quyền DA0–DA4, Khóa SoD",
-                            destination: Settings08SecurityView(store: store)
-                        )
-                        Divider().padding(.leading, 48)
-
-                        settingsNavRow(
-                            index: 9,
-                            icon: "wrench.and.screwdriver",
-                            tint: BridgeTheme.textSecondary,
-                            title: "9. Nâng cao & Khóa cứng",
-                            subtitle: "Nhật ký \(store.state.settings.max_retained_journal_rows) dòng, 5 nhóm bất biến",
-                            destination: Settings09AdvancedView(store: store)
-                        )
-                    }
-                    .background(BridgeTheme.bgSurface)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(BridgeTheme.borderSubtle, lineWidth: 1)
-                    )
+                    .padding(14)
                 }
-                .padding(14)
+                .background(BridgeTheme.bgCanvas)
+                .refreshable {
+                    await store.forceFullRefresh()
+                }
             }
-            .background(BridgeTheme.bgShell)
-            .refreshable {
-                await store.forceFullRefresh()
+            .navigationBarHidden(true)
+        }
+    }
+
+    private func settingsSectionCard<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(BridgeTheme.textSecondary)
+                .padding(.horizontal, 2)
+
+            VStack(spacing: 0) {
+                content()
             }
-            .navigationTitle("Cài đặt")
+            .background(BridgeTheme.bgSurface)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(BridgeTheme.borderSubtle, lineWidth: 1)
+            )
         }
     }
 
@@ -153,7 +205,7 @@ struct SettingsView: View {
         subtitle: String,
         destination: Dest
     ) -> some View {
-        NavigationLink(destination: destination) {
+        NavigationLink(destination: destination.toolbar(.hidden, for: .tabBar)) {
             HStack(spacing: 12) {
                 Image(systemName: icon)
                     .font(.system(size: 17, weight: .semibold))
@@ -528,7 +580,7 @@ struct Settings02ConnectionsView: View {
     }
 }
 
-// MARK: - 3/9 Đặc vụ (5 Slot) (`Bảng 6 - Phải`)
+// MARK: - 3/9 Đặc vụ (6 Slot) (`Bảng 6 - Phải`)
 
 struct Settings03AgentsView: View {
     @ObservedObject var store: MobileSyncStore
@@ -537,7 +589,7 @@ struct Settings03AgentsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 BridgeCard {
-                    Text("Danh sách 5 Slot Bền vững (PAS01–PAS05)")
+                    Text("Danh sách 6 Slot (5 Slot chính + Agent 6 ngoài luồng)")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(BridgeTheme.textPrimary)
 
@@ -593,7 +645,7 @@ struct Settings03AgentsView: View {
             .padding(14)
         }
         .background(BridgeTheme.bgShell)
-        .navigationTitle("3. Đặc vụ (5 Slot)")
+        .navigationTitle("3. Đặc vụ (6 Slot)")
         .navigationBarTitleDisplayMode(.inline)
     }
 

@@ -425,6 +425,8 @@ struct MobilePlanCardDto: Codable, Equatable {
     var linked_task_id: String
     var is_approving: Bool
     var raw_plan_markdown: String
+    var complexity: String
+    var risk_level: String
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -440,6 +442,8 @@ struct MobilePlanCardDto: Codable, Equatable {
         self.linked_task_id = (try? c.decode(String.self, forKey: .linked_task_id)) ?? ""
         self.is_approving = (try? c.decode(Bool.self, forKey: .is_approving)) ?? false
         self.raw_plan_markdown = (try? c.decode(String.self, forKey: .raw_plan_markdown)) ?? ""
+        self.complexity = (try? c.decode(String.self, forKey: .complexity)) ?? ""
+        self.risk_level = (try? c.decode(String.self, forKey: .risk_level)) ?? ""
     }
 }
 
@@ -524,8 +528,8 @@ struct MobileChatMessageDto: Codable, Equatable, Identifiable {
 }
 
 struct MobileSlotDto: Codable, Equatable, Identifiable {
-    var slot_id: String          // "codex" | "hydrogen" | "neon" | "carbon" | "flexible"
-    var slot_number: String      // "01" .. "05"
+    var slot_id: String          // "codex" | "hydrogen" | "neon" | "carbon" | "flexible" | "agent6"
+    var slot_number: String      // "01" .. "06"
     var display_name: String
     var provider: String
     var connection_state: String
@@ -545,8 +549,37 @@ struct MobileSlotDto: Codable, Equatable, Identifiable {
     var needs_unknown_ack: Bool
     var needs_ownership_reconcile: Bool
     var messages: [MobileChatMessageDto]
+    var history_has_more: Bool
+    var history_loading: Bool
 
     var id: String { slot_id }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.slot_id = (try? c.decode(String.self, forKey: .slot_id)) ?? ""
+        self.slot_number = (try? c.decode(String.self, forKey: .slot_number)) ?? ""
+        self.display_name = (try? c.decode(String.self, forKey: .display_name)) ?? ""
+        self.provider = (try? c.decode(String.self, forKey: .provider)) ?? ""
+        self.connection_state = (try? c.decode(String.self, forKey: .connection_state)) ?? ""
+        self.is_connected = (try? c.decode(Bool.self, forKey: .is_connected)) ?? false
+        self.is_connecting = (try? c.decode(Bool.self, forKey: .is_connecting)) ?? false
+        self.is_busy = (try? c.decode(Bool.self, forKey: .is_busy)) ?? false
+        self.is_cancelling = (try? c.decode(Bool.self, forKey: .is_cancelling)) ?? false
+        self.operation_state = (try? c.decode(String.self, forKey: .operation_state)) ?? ""
+        self.selected_session_id = (try? c.decode(String.self, forKey: .selected_session_id)) ?? ""
+        self.selected_session_title = (try? c.decode(String.self, forKey: .selected_session_title)) ?? ""
+        self.model_label = (try? c.decode(String.self, forKey: .model_label)) ?? ""
+        self.effort_label = (try? c.decode(String.self, forKey: .effort_label)) ?? ""
+        self.role_label = (try? c.decode(String.self, forKey: .role_label)) ?? ""
+        self.current_assignment = (try? c.decode(String.self, forKey: .current_assignment)) ?? ""
+        self.error = (try? c.decode(String.self, forKey: .error)) ?? ""
+        self.pending_approval_count = (try? c.decode(Int.self, forKey: .pending_approval_count)) ?? 0
+        self.needs_unknown_ack = (try? c.decode(Bool.self, forKey: .needs_unknown_ack)) ?? false
+        self.needs_ownership_reconcile = (try? c.decode(Bool.self, forKey: .needs_ownership_reconcile)) ?? false
+        self.messages = (try? c.decode([MobileChatMessageDto].self, forKey: .messages)) ?? []
+        self.history_has_more = (try? c.decode(Bool.self, forKey: .history_has_more)) ?? false
+        self.history_loading = (try? c.decode(Bool.self, forKey: .history_loading)) ?? false
+    }
 }
 
 struct MobileSessionItemDto: Codable, Equatable, Identifiable {
@@ -1108,8 +1141,36 @@ struct MobileTaskSummaryDto: Codable, Equatable, Identifiable {
     var target_paths: [String]
     var completed_steps: Int
     var total_steps: Int
+    var created_at: String
+    var updated_at: String
+    var technical_accepted: Bool
+    var user_accepted: Bool
+    var blocker_reason: String
+    var executor_slot: String
+    var verifier_slot: String
 
     var id: String { task_id }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.task_id = (try? c.decode(String.self, forKey: .task_id)) ?? ""
+        self.project_id = (try? c.decode(String.self, forKey: .project_id)) ?? ""
+        self.title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        self.objective = (try? c.decode(String.self, forKey: .objective)) ?? ""
+        self.state = (try? c.decode(String.self, forKey: .state)) ?? ""
+        self.state_label = (try? c.decode(String.self, forKey: .state_label)) ?? ""
+        self.state_tone = (try? c.decode(String.self, forKey: .state_tone)) ?? "gray"
+        self.target_paths = (try? c.decode([String].self, forKey: .target_paths)) ?? []
+        self.completed_steps = (try? c.decode(Int.self, forKey: .completed_steps)) ?? 0
+        self.total_steps = (try? c.decode(Int.self, forKey: .total_steps)) ?? 0
+        self.created_at = (try? c.decode(String.self, forKey: .created_at)) ?? ""
+        self.updated_at = (try? c.decode(String.self, forKey: .updated_at)) ?? ""
+        self.technical_accepted = (try? c.decode(Bool.self, forKey: .technical_accepted)) ?? false
+        self.user_accepted = (try? c.decode(Bool.self, forKey: .user_accepted)) ?? false
+        self.blocker_reason = (try? c.decode(String.self, forKey: .blocker_reason)) ?? ""
+        self.executor_slot = (try? c.decode(String.self, forKey: .executor_slot)) ?? ""
+        self.verifier_slot = (try? c.decode(String.self, forKey: .verifier_slot)) ?? ""
+    }
 }
 
 struct MobileWorkflowStepDto: Codable, Equatable, Identifiable {

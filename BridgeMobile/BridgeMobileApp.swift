@@ -38,12 +38,11 @@ struct BridgeMobileApp: App {
 
 struct RootTabShellView: View {
     @ObservedObject var store: MobileSyncStore
+    @ObservedObject private var notifCenter: NotificationCenterStore
 
-    private var pendingApprovalCount: Int {
-        store.state.governance.approvals.filter {
-            let st = $0.status.lowercased()
-            return st == "pending" || st == "waiting for approval"
-        }.count
+    init(store: MobileSyncStore) {
+        self.store = store
+        self._notifCenter = ObservedObject(wrappedValue: store.notificationCenter)
     }
 
     var body: some View {
@@ -66,7 +65,6 @@ struct RootTabShellView: View {
                     .tabItem {
                         Label("Đặc vụ", systemImage: "cpu")
                     }
-                    .badge(pendingApprovalCount > 0 ? pendingApprovalCount : 0)
                     .tag(2)
 
                 ArtifactsView(store: store)
@@ -83,49 +81,49 @@ struct RootTabShellView: View {
             }
             .tint(BridgeTheme.primaryBlue)
 
-            // Non-blocking Top Floating Toast Banner
-            if let toast = store.toastMessage {
-                let palette = BridgeTheme.toneColors(store.toastTone)
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(palette.fg)
-                        .frame(width: 8, height: 8)
-                    Text(toast)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(BridgeTheme.textPrimary)
-                        .lineLimit(2)
-                    Spacer(minLength: 4)
-                    Button {
-                        withAnimation(.easeOut(duration: 0.15)) {
-                            store.toastMessage = nil
-                        }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(BridgeTheme.textMuted)
+            // NOTIF-05A / 05B: In-App Notification Banner Overlay (Strictly separate from Action Toast)
+            if let banner = notifCenter.activeBanner {
+                InAppNotificationBannerOverlay(
+                    banner: banner,
+                    onTap: {
+                        store.openNotificationBanner(banner)
+                    },
+                    onDismiss: {
+                        notifCenter.dismissActiveBanner()
                     }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(palette.border, lineWidth: 1.2)
                 )
-                .shadow(color: Color.black.opacity(0.08), radius: 10, x: 0, y: 4)
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    store.openToastTarget()
-                }
                 .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            // NOTIF-06: Transient Bottom Action Feedback Toast
+            if let toast = store.toastMessage {
+                VStack {
+                    Spacer()
+                    ActionToastOverlay(
+                        message: toast,
+                        tone: store.toastTone,
+                        onTap: {
+                            store.openToastTarget()
+                        },
+                        onDismiss: {
+                            withAnimation(.easeOut(duration: 0.15)) {
+                                store.toastMessage = nil
+                            }
+                        }
+                    )
+                }
+                .allowsHitTesting(true)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .sheet(isPresented: $store.showPairingSheet) {
             PairingScannerView(store: store)
+        }
+        .sheet(isPresented: $store.showProjectSelectorSheet) {
+            ProjectSelectorSheetView(store: store)
+        }
+        .sheet(isPresented: $store.showNotificationCenterSheet) {
+            NotificationsCenterView(store: store)
         }
     }
 }

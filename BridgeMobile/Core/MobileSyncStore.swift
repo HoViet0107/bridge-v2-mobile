@@ -42,6 +42,9 @@ final class MobileSyncStore: ObservableObject {
         }
     }
     @Published var showPairingSheet: Bool = false
+    @Published var showProjectSelectorSheet: Bool = false
+    @Published var showNotificationCenterSheet: Bool = false
+    let notificationCenter = NotificationCenterStore()
 
     // Authoritative Synchronized State
     @Published private(set) var endpoint: PairedEndpointConfig?
@@ -648,33 +651,17 @@ final class MobileSyncStore: ObservableObject {
             || (env.seq_id < lastSeqId && env.state != nil)
 
         let baselineSeq: UInt64 = shouldForce ? 0 : lastSeqId
-        if let events = env.events,
-           let latestNotif = events.last(where: { $0.seq_id > baselineSeq && ($0.notification != nil || $0.kind == "notification") }) {
+        if let events = env.events, !events.isEmpty {
             let effectiveSettings = env.state?.settings ?? state.settings
-            if effectiveSettings.notifications_enabled {
-                let allowSound = latestNotif.notification?.allow_sound_and_lockscreen ?? latestNotif.allow_sound_and_lockscreen
-                if allowSound && effectiveSettings.sound_notifications_enabled {
-                    Haptics.tapLight()
-                }
-                let title = latestNotif.notification?.title ?? latestNotif.title
-                let body = latestNotif.notification?.body ?? latestNotif.body
-                let tone = latestNotif.notification?.tone ?? latestNotif.tone
-                let tPage = latestNotif.notification?.target_page ?? latestNotif.target_page
-                let tSlot = latestNotif.notification?.target_slot ?? latestNotif.target_slot
-                let tTask = latestNotif.notification?.target_task_id ?? latestNotif.target_task_id
-                let tPlan = latestNotif.notification?.target_plan_uid ?? latestNotif.target_plan_uid
-                let msgText = body.isEmpty ? title : "\(title) — \(body)"
-                if !msgText.isEmpty {
-                    showToast(
-                        msgText,
-                        tone: tone,
-                        targetPage: tPage,
-                        targetSlot: tSlot,
-                        targetTaskId: tTask,
-                        targetPlanUid: tPlan
-                    )
-                }
-            }
+            notificationCenter.ingest(
+                events: events,
+                baselineSeq: baselineSeq,
+                latestState: env.state,
+                masterEnabled: effectiveSettings.notifications_enabled,
+                soundEnabled: effectiveSettings.sound_notifications_enabled
+            )
+        } else if let st = env.state {
+            notificationCenter.reconcile(against: st)
         }
         if let newState = env.state {
             if enqueueCoalescedState(newState, seqId: env.seq_id, serverBootId: incomingBoot, forceAccept: shouldForce) {
@@ -750,6 +737,7 @@ final class MobileSyncStore: ObservableObject {
                 self.pendingCoalescedState = nil
                 self.state = latest
                 self.lastSeqId = max(self.lastSeqId, self.pendingCoalescedSeq)
+                self.notificationCenter.reconcile(against: latest)
                 self.mirrorEndpointMetadata(from: latest, bootId: latest.server_boot_id)
                 Task { await LocalSnapshotCache.shared.persist(latest) }
             }
@@ -1132,6 +1120,31 @@ final class MobileSyncStore: ObservableObject {
         pendingFocusPlanSeq &+= 1
         selectedTab = 0
         selectedChannel = "codex"
+    }
+
+    /// Navigation-only handler when user taps an in-app notification banner (NOTIF-05 / NOTIF-10A).
+    func openNotificationBanner(_ banner: NotificationBannerPayload) {
+        notificationCenter.dismissActiveBanner()
+        if let itemId = banner.notificationItemId {
+            notificationCenter.markRead(itemId)
+        }
+        if banner.variant == .coalescedReconnect || banner.variant == .pcSyncedResolution {
+            showNotificationCenterSheet = true
+            return
+        }
+        if !banner.targetPlanUid.isEmpty {
+            navigateToPlanCard(banner.targetPlanUid)
+        } else if !banner.targetTaskId.isEmpty {
+            navigateToWorkflowStep(banner.targetTaskId)
+        } else if (0...4).contains(banner.targetPage) {
+            selectedTab = banner.targetPage
+            if banner.targetPage == 0 {
+                let ids = ["codex", "hydrogen", "neon", "carbon", "flexible", "agent6"]
+                selectedChannel = (0..<ids.count).contains(banner.targetSlot) ? ids[banner.targetSlot] : "group"
+            }
+        } else {
+            showNotificationCenterSheet = true
+        }
     }
 
     /// Navigation-only handler when the user taps an in-app notification banner (never runs or approves anything).
