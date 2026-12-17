@@ -726,8 +726,10 @@ struct WorkflowDetailTimelineView: View {
 
     @ViewBuilder
     private func blockerAlertBanner(proxy: ScrollViewProxy) -> some View {
-        let title = wf.banner?.headline ?? (wf.attention_step_number > 0 ? "Đang chờ bạn xử lý bước \(wf.attention_step_number)" : "Quy trình đang tạm dừng")
-        let detail = wf.banner?.detail ?? (!wf.attention_callout.isEmpty ? wf.attention_callout : wf.banner_text)
+        let bannerTitle = wf.banner?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let title = !bannerTitle.isEmpty ? bannerTitle : (wf.attention_step_number > 0 ? "Đang chờ bạn xử lý bước \(wf.attention_step_number)" : "Quy trình đang tạm dừng")
+        let bannerBody = wf.banner?.body.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let detail = !bannerBody.isEmpty ? bannerBody : (!wf.attention_callout.isEmpty ? wf.attention_callout : wf.banner_text)
         let isErr = (wf.banner?.tone ?? wf.banner_kind) == "red"
 
         BridgeCard(
