@@ -608,6 +608,28 @@ struct MobileBannerActionDto: Codable, Equatable, Identifiable {
     var navigate_tab: Int?
     var enabled: Bool
 
+    init(
+        id: String,
+        label: String,
+        busy_label: String = "Đang xử lý...",
+        style: String = "primary",
+        command: String,
+        payload: [String: JSONValue] = [:],
+        confirm_prompt: String? = nil,
+        navigate_tab: Int? = nil,
+        enabled: Bool = true
+    ) {
+        self.id = id
+        self.label = label
+        self.busy_label = busy_label
+        self.style = style
+        self.command = command
+        self.payload = payload
+        self.confirm_prompt = confirm_prompt
+        self.navigate_tab = navigate_tab
+        self.enabled = enabled
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.id = (try? c.decode(String.self, forKey: .id)) ?? UUID().uuidString
@@ -716,19 +738,53 @@ struct MobileWorkflowTurnDto: Codable, Equatable, Identifiable {
     }
 }
 
+struct MobileScopeEvidenceRefDto: Codable, Equatable, Identifiable {
+    var path: String
+    var line: Int?
+    var display_label: String
+
+    var id: String { "\(path):\(line ?? 0)" }
+
+    init(path: String = "", line: Int? = nil, display_label: String = "") {
+        self.path = path
+        self.line = line
+        self.display_label = display_label
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.path = (try? c.decode(String.self, forKey: .path)) ?? ""
+        self.line = try? c.decodeIfPresent(Int.self, forKey: .line)
+        let lbl = (try? c.decode(String.self, forKey: .display_label)) ?? ""
+        if !lbl.isEmpty {
+            self.display_label = lbl
+        } else if let l = self.line, l > 0 {
+            self.display_label = "\(self.path) · dòng \(l)"
+        } else {
+            self.display_label = self.path
+        }
+    }
+}
+
 struct MobileScopeExpansionDto: Codable, Equatable, Identifiable {
     var approval_id: String
     var status: String
     var status_label: String
     var status_tone: String
     var source: String
+    var source_label: String
     var proposer_label: String
     var detected_step_label: String
     var source_op_id: String
     var score_badge: String
     var summary: String
+    var passed_summary: String
+    var failure_reason: String
     var reason: String
     var evidence_excerpt: String
+    var evidence_refs: [MobileScopeEvidenceRefDto]
+    var candidate_paths: [String]
+    var selection_mode: String
     var next_step_note: String
     var current_paths: [String]
     var proposed_add_paths: [String]
@@ -740,22 +796,28 @@ struct MobileScopeExpansionDto: Codable, Equatable, Identifiable {
     var updated_at_label: String
     var decision_note: String
 
-    var id: String { approval_id }
+    var id: String { approval_id.isEmpty ? "suggested-\(source_op_id)-\(proposed_add_paths.joined(separator: ","))" : approval_id }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.approval_id = (try? c.decode(String.self, forKey: .approval_id)) ?? ""
         self.status = (try? c.decode(String.self, forKey: .status)) ?? "pending"
-        self.status_label = (try? c.decode(String.self, forKey: .status_label)) ?? "Chờ duyệt mở rộng phạm vi"
-        self.status_tone = (try? c.decode(String.self, forKey: .status_tone)) ?? "rose"
+        self.status_label = (try? c.decode(String.self, forKey: .status_label)) ?? "Chờ duyệt thêm tệp"
+        self.status_tone = (try? c.decode(String.self, forKey: .status_tone)) ?? "amber"
         self.source = (try? c.decode(String.self, forKey: .source)) ?? "structured_block"
+        self.source_label = (try? c.decodeIfPresent(String.self, forKey: .source_label)) ?? ""
         self.proposer_label = (try? c.decode(String.self, forKey: .proposer_label)) ?? ""
         self.detected_step_label = (try? c.decode(String.self, forKey: .detected_step_label)) ?? ""
         self.source_op_id = (try? c.decode(String.self, forKey: .source_op_id)) ?? ""
         self.score_badge = (try? c.decode(String.self, forKey: .score_badge)) ?? ""
         self.summary = (try? c.decode(String.self, forKey: .summary)) ?? ""
+        self.passed_summary = (try? c.decodeIfPresent(String.self, forKey: .passed_summary)) ?? ""
+        self.failure_reason = (try? c.decodeIfPresent(String.self, forKey: .failure_reason)) ?? ""
         self.reason = (try? c.decode(String.self, forKey: .reason)) ?? ""
         self.evidence_excerpt = (try? c.decode(String.self, forKey: .evidence_excerpt)) ?? ""
+        self.evidence_refs = (try? c.decodeIfPresent([MobileScopeEvidenceRefDto].self, forKey: .evidence_refs)) ?? []
+        self.candidate_paths = (try? c.decodeIfPresent([String].self, forKey: .candidate_paths)) ?? []
+        self.selection_mode = (try? c.decodeIfPresent(String.self, forKey: .selection_mode)) ?? "prefilled"
         self.next_step_note = (try? c.decode(String.self, forKey: .next_step_note)) ?? ""
         self.current_paths = (try? c.decode([String].self, forKey: .current_paths)) ?? []
         self.proposed_add_paths = (try? c.decode([String].self, forKey: .proposed_add_paths)) ?? []
@@ -864,6 +926,8 @@ struct MobileWorkflowsDto: Codable, Equatable {
     var codex_connected_for_mediation: Bool
     var can_accept_existing_targets: Bool
     var can_fast_accept_verified: Bool
+    var fast_accept_has_unpassed_cases: Bool
+    var fast_accept_warning_note: String
     var tech_accepted: Bool
     var user_accepted: Bool
     var can_vcp_commit: Bool
@@ -904,6 +968,8 @@ struct MobileWorkflowsDto: Codable, Equatable {
         codex_connected_for_mediation: Bool,
         can_accept_existing_targets: Bool,
         can_fast_accept_verified: Bool,
+        fast_accept_has_unpassed_cases: Bool = false,
+        fast_accept_warning_note: String = "",
         tech_accepted: Bool,
         user_accepted: Bool,
         can_vcp_commit: Bool,
@@ -943,6 +1009,8 @@ struct MobileWorkflowsDto: Codable, Equatable {
         self.codex_connected_for_mediation = codex_connected_for_mediation
         self.can_accept_existing_targets = can_accept_existing_targets
         self.can_fast_accept_verified = can_fast_accept_verified
+        self.fast_accept_has_unpassed_cases = fast_accept_has_unpassed_cases
+        self.fast_accept_warning_note = fast_accept_warning_note
         self.tech_accepted = tech_accepted
         self.user_accepted = user_accepted
         self.can_vcp_commit = can_vcp_commit
@@ -987,6 +1055,8 @@ struct MobileWorkflowsDto: Codable, Equatable {
         self.codex_connected_for_mediation = (try? c.decode(Bool.self, forKey: .codex_connected_for_mediation)) ?? false
         self.can_accept_existing_targets = (try? c.decode(Bool.self, forKey: .can_accept_existing_targets)) ?? false
         self.can_fast_accept_verified = (try? c.decode(Bool.self, forKey: .can_fast_accept_verified)) ?? false
+        self.fast_accept_has_unpassed_cases = (try? c.decodeIfPresent(Bool.self, forKey: .fast_accept_has_unpassed_cases)) ?? false
+        self.fast_accept_warning_note = (try? c.decodeIfPresent(String.self, forKey: .fast_accept_warning_note)) ?? ""
         self.tech_accepted = (try? c.decode(Bool.self, forKey: .tech_accepted)) ?? false
         self.user_accepted = (try? c.decode(Bool.self, forKey: .user_accepted)) ?? false
         self.can_vcp_commit = (try? c.decode(Bool.self, forKey: .can_vcp_commit)) ?? false

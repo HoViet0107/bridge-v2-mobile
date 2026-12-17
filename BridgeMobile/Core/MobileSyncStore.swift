@@ -66,6 +66,7 @@ final class MobileSyncStore: ObservableObject {
     @Published var pendingPlanFocusAwaitingSync: Bool = false
     @Published var pendingPlanFocusSyncCompletedSeq: Int = 0
     @Published var copiedMessageUid: String?
+    @Published var scopeFlowcardErrors: [String: String] = [:]
 
     // Per-Channel Draft Preservation (Never leaks drafts across channels!)
     private var draftsByChannel: [String: String] = [:]
@@ -856,6 +857,17 @@ final class MobileSyncStore: ObservableObject {
                     }
                     onResponse?(decoded)
                 } else {
+                    if let updatedState = decoded.state {
+                        let accepted = self.enqueueCoalescedState(
+                            updatedState,
+                            seqId: decoded.seq_id ?? updatedState.seq_id,
+                            serverBootId: decoded.server_boot_id ?? updatedState.server_boot_id,
+                            forceAccept: true
+                        )
+                        if accepted {
+                            self.connectionBadge = .connected(latencyMs: latency)
+                        }
+                    }
                     Haptics.notifyWarning()
                     let errMsg = decoded.error ?? decoded.message ?? "Thao tác không thành công."
                     self.showToast(errMsg, tone: "red")
@@ -889,51 +901,124 @@ final class MobileSyncStore: ObservableObject {
         activeCommandTasks[busyKey] = task
     }
 
-    // MARK: - Flowcard Scope Expansion Commands (DA3 Approve/Reject + Explicit 1-Turn Repair)
+    // MARK: - Flowcard Scope Expansion Commands (DA3 Approve/Reject + Workspace Picker + Explicit 1-Turn Repair)
+
+    func listWorkspaceFiles(
+        taskId: String,
+        query: String = "",
+        limit: Int = 80,
+        onError: ((String) -> Void)? = nil,
+        onResult: @escaping ([String], Int) -> Void
+    ) {
+        dispatchCommand(
+            busyKey: "ws_files_\(taskId)",
+            action: "list_workspace_files",
+            payload: [
+                "task_id": .string(taskId),
+                "query": .string(query),
+                "limit": .int(limit)
+            ],
+            successToast: "",
+            onError: onError,
+            onResponse: { resp in
+                if case .object(let obj) = resp.data {
+                    var files: [String] = []
+                    if case .array(let arr) = obj["files"] {
+                        files = arr.compactMap { v in
+                            if case .string(let s) = v { return s }
+                            return nil
+                        }
+                    }
+                    var total = files.count
+                    if case .int(let t) = obj["total"] {
+                        total = t
+                    }
+                    onResult(files, total)
+                } else {
+                    onResult([], 0)
+                }
+            }
+        )
+    }
 
     func requestScopeExpansion(
         taskId: String,
         addPaths: [String],
         reason: String,
+        source: String = "workspace_picker",
+        proposerLabel: String? = nil,
+        summary: String? = nil,
+        evidenceExcerpt: String? = nil,
+        scoreBadge: String? = nil,
         onError: ((String) -> Void)? = nil,
-        onSuccess: (() -> Void)? = nil
+        onSuccess: ((String) -> Void)? = nil
     ) {
         let jsonPaths = addPaths.map { JSONValue.string($0) }
+        var payload: [String: JSONValue] = [
+            "task_id": .string(taskId),
+            "add_paths": .array(jsonPaths),
+            "reason": .string(reason),
+            "source": .string(source)
+        ]
+        if let p = proposerLabel, !p.isEmpty { payload["proposer_label"] = .string(p) }
+        if let s = summary, !s.isEmpty { payload["summary"] = .string(s) }
+        if let e = evidenceExcerpt, !e.isEmpty { payload["evidence_excerpt"] = .string(e) }
+        if let b = scoreBadge, !b.isEmpty { payload["score_badge"] = .string(b) }
         dispatchCommand(
             busyKey: "scope_req_\(taskId)",
             action: "request_scope_expansion",
-            payload: [
-                "task_id": .string(taskId),
-                "add_paths": .array(jsonPaths),
-                "reason": .string(reason)
-            ],
-            onError: onError,
-            onResponse: { _ in
-                onSuccess?()
+            payload: payload,
+            onError: { err in
+                self.scopeFlowcardErrors[taskId] = err
+                onError?(err)
+            },
+            onResponse: { resp in
+                self.scopeFlowcardErrors.removeValue(forKey: taskId)
+                var apId = ""
+                if case .object(let obj) = resp.data, case .string(let id) = obj["approval_id"] {
+                    apId = id
+                }
+                onSuccess?(apId)
             }
         )
     }
 
     func decideScopeExpansion(
+        taskId: String = "",
         approvalId: String,
         approve: Bool,
         expectedBasePaths: [String],
+        selectedAddPaths: [String]? = nil,
+        reconfirmedAfterDrift: Bool = false,
         note: String = "",
         onError: ((String) -> Void)? = nil,
         onSuccess: (() -> Void)? = nil
     ) {
         let jsonBase = expectedBasePaths.map { JSONValue.string($0) }
+        var payload: [String: JSONValue] = [
+            "approval_id": .string(approvalId),
+            "decision": .string(approve ? "approve" : "reject"),
+            "expected_base_paths": .array(jsonBase),
+            "reconfirmed_after_drift": .bool(reconfirmedAfterDrift),
+            "note": .string(note)
+        ]
+        if let sel = selectedAddPaths, !sel.isEmpty {
+            payload["selected_add_paths"] = .array(sel.map { JSONValue.string($0) })
+        }
         dispatchCommand(
             busyKey: "scope_dec_\(approvalId)",
             action: "decide_scope_expansion",
-            payload: [
-                "approval_id": .string(approvalId),
-                "decision": .string(approve ? "approve" : "reject"),
-                "expected_base_paths": .array(jsonBase),
-                "note": .string(note)
-            ],
-            onError: onError,
+            payload: payload,
+            onError: { err in
+                if !taskId.isEmpty {
+                    self.scopeFlowcardErrors[taskId] = err
+                }
+                onError?(err)
+            },
             onResponse: { _ in
+                if !taskId.isEmpty {
+                    self.scopeFlowcardErrors.removeValue(forKey: taskId)
+                }
                 onSuccess?()
             }
         )
@@ -952,8 +1037,12 @@ final class MobileSyncStore: ObservableObject {
                 "task_id": .string(taskId),
                 "approval_id": .string(approvalId)
             ],
-            onError: onError,
+            onError: { err in
+                self.scopeFlowcardErrors[taskId] = err
+                onError?(err)
+            },
             onResponse: { _ in
+                self.scopeFlowcardErrors.removeValue(forKey: taskId)
                 onSuccess?()
             }
         )
