@@ -716,6 +716,59 @@ struct MobileWorkflowTurnDto: Codable, Equatable, Identifiable {
     }
 }
 
+struct MobileScopeExpansionDto: Codable, Equatable, Identifiable {
+    var approval_id: String
+    var status: String
+    var status_label: String
+    var status_tone: String
+    var source: String
+    var proposer_label: String
+    var detected_step_label: String
+    var source_op_id: String
+    var score_badge: String
+    var summary: String
+    var reason: String
+    var evidence_excerpt: String
+    var next_step_note: String
+    var current_paths: [String]
+    var proposed_add_paths: [String]
+    var after_paths: [String]
+    var saved_paths: [String]
+    var can_approve_da3: Bool
+    var can_run_repair_step: Bool
+    var repair_dispatched_op_id: String
+    var updated_at_label: String
+    var decision_note: String
+
+    var id: String { approval_id }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.approval_id = (try? c.decode(String.self, forKey: .approval_id)) ?? ""
+        self.status = (try? c.decode(String.self, forKey: .status)) ?? "pending"
+        self.status_label = (try? c.decode(String.self, forKey: .status_label)) ?? "Chờ duyệt mở rộng phạm vi"
+        self.status_tone = (try? c.decode(String.self, forKey: .status_tone)) ?? "rose"
+        self.source = (try? c.decode(String.self, forKey: .source)) ?? "structured_block"
+        self.proposer_label = (try? c.decode(String.self, forKey: .proposer_label)) ?? ""
+        self.detected_step_label = (try? c.decode(String.self, forKey: .detected_step_label)) ?? ""
+        self.source_op_id = (try? c.decode(String.self, forKey: .source_op_id)) ?? ""
+        self.score_badge = (try? c.decode(String.self, forKey: .score_badge)) ?? ""
+        self.summary = (try? c.decode(String.self, forKey: .summary)) ?? ""
+        self.reason = (try? c.decode(String.self, forKey: .reason)) ?? ""
+        self.evidence_excerpt = (try? c.decode(String.self, forKey: .evidence_excerpt)) ?? ""
+        self.next_step_note = (try? c.decode(String.self, forKey: .next_step_note)) ?? ""
+        self.current_paths = (try? c.decode([String].self, forKey: .current_paths)) ?? []
+        self.proposed_add_paths = (try? c.decode([String].self, forKey: .proposed_add_paths)) ?? []
+        self.after_paths = (try? c.decode([String].self, forKey: .after_paths)) ?? []
+        self.saved_paths = (try? c.decode([String].self, forKey: .saved_paths)) ?? []
+        self.can_approve_da3 = (try? c.decode(Bool.self, forKey: .can_approve_da3)) ?? false
+        self.can_run_repair_step = (try? c.decode(Bool.self, forKey: .can_run_repair_step)) ?? false
+        self.repair_dispatched_op_id = (try? c.decode(String.self, forKey: .repair_dispatched_op_id)) ?? ""
+        self.updated_at_label = (try? c.decode(String.self, forKey: .updated_at_label)) ?? ""
+        self.decision_note = (try? c.decode(String.self, forKey: .decision_note)) ?? ""
+    }
+}
+
 struct MobileOriginalStepDto: Codable, Equatable, Identifiable {
     var step_number: Int
     var task_id: String
@@ -742,6 +795,7 @@ struct MobileOriginalStepDto: Codable, Equatable, Identifiable {
     var target_paths: [String]
     var activity_count: Int
     var turns: [MobileWorkflowTurnDto]
+    var scope_expansion: MobileScopeExpansionDto?
 
     var id: String { task_id }
 
@@ -773,6 +827,7 @@ struct MobileOriginalStepDto: Codable, Equatable, Identifiable {
         let decodedTurns = (try? c.decode([MobileWorkflowTurnDto].self, forKey: .turns)) ?? []
         self.turns = decodedTurns
         self.activity_count = (try? c.decode(Int.self, forKey: .activity_count)) ?? decodedTurns.count
+        self.scope_expansion = try? c.decodeIfPresent(MobileScopeExpansionDto.self, forKey: .scope_expansion)
     }
 }
 

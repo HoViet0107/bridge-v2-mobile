@@ -16,6 +16,15 @@ struct WorkflowsView: View {
     @State private var inspectedTurnSelection: InspectedTurnSelection?
     @State private var inspectedLegacyStep: MobileWorkflowStepDto?
     @State private var pendingConfirmedAction: MobileBannerActionDto?
+    @State private var reviewedScopeStep: ScopeReviewSheetItem?
+    @State private var manualScopeTargetStep: MobileOriginalStepDto?
+
+    struct ScopeReviewSheetItem: Identifiable, Equatable {
+        let taskId: String
+        let stepTitle: String
+        let scope: MobileScopeExpansionDto
+        var id: String { "\(taskId)::\(scope.approval_id)" }
+    }
 
     private var wf: MobileWorkflowsDto {
         store.state.workflows
@@ -147,6 +156,26 @@ struct WorkflowsView: View {
                                                 stepTargetPaths: step.target_paths,
                                                 turn: turn
                                             )
+                                        },
+                                        onOpenScopeReview: { scope in
+                                            // Opening the bottom sheet is strictly read-only — NEVER auto-approves or runs!
+                                            Haptics.tapLight()
+                                            reviewedScopeStep = ScopeReviewSheetItem(
+                                                taskId: step.task_id,
+                                                stepTitle: step.title,
+                                                scope: scope
+                                            )
+                                        },
+                                        onRunRepairAfterScope: { scope in
+                                            Haptics.tapLight()
+                                            store.runRepairStepAfterScope(
+                                                taskId: step.task_id,
+                                                approvalId: scope.approval_id
+                                            )
+                                        },
+                                        onOpenManualScopeRequest: {
+                                            Haptics.tapLight()
+                                            manualScopeTargetStep = step
                                         }
                                     )
                                     .id("orig_step_\(step.task_id)")
@@ -209,6 +238,28 @@ struct WorkflowsView: View {
             StepInspectorSheetView(store: store, operationId: step.operation_id, initialStep: step)
                 .presentationDetents([.fraction(0.76), .large])
                 .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $reviewedScopeStep) { item in
+            ScopeExpansionReviewSheetView(store: store, item: item)
+                .presentationDetents([.fraction(0.88), .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $manualScopeTargetStep) { targetStep in
+            ManualScopeRequestSheetView(store: store, step: targetStep) {
+                manualScopeTargetStep = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    if let updated = store.state.workflows.original_steps.first(where: { $0.task_id == targetStep.task_id }),
+                       let se = updated.scope_expansion, se.status == "pending" {
+                        reviewedScopeStep = ScopeReviewSheetItem(
+                            taskId: updated.task_id,
+                            stepTitle: updated.title,
+                            scope: se
+                        )
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .alert(
             pendingConfirmedAction?.label ?? "Xác nhận thao tác",
@@ -753,6 +804,19 @@ struct OriginalStepVerticalRowView: View {
     let onToggleTurnHistory: () -> Void
     let onToggleFixProposal: () -> Void
     let onInspectTurn: (MobileWorkflowTurnDto) -> Void
+    let onOpenScopeReview: (MobileScopeExpansionDto) -> Void
+    let onRunRepairAfterScope: (MobileScopeExpansionDto) -> Void
+    let onOpenManualScopeRequest: () -> Void
+
+    @State private var showSavedScopePaths: Bool = true
+    @State private var showSavedNextStep: Bool = true
+
+    private let roseBg = Color(red: 1.0, green: 0.945, blue: 0.953)
+    private let roseBorder = Color(red: 0.992, green: 0.643, blue: 0.686)
+    private let roseFg = Color(red: 0.745, green: 0.071, blue: 0.235)
+    private let emeraldBg = Color(red: 0.941, green: 0.992, blue: 0.957)
+    private let emeraldBorder = Color(red: 0.525, green: 0.937, blue: 0.675)
+    private let emeraldFg = Color(red: 0.086, green: 0.396, blue: 0.204)
 
     private var railColor: Color {
         switch step.status_tone {
@@ -765,6 +829,10 @@ struct OriginalStepVerticalRowView: View {
     }
 
     private var cardBorderColor: Color {
+        if let se = step.scope_expansion {
+            if se.status == "pending" { return roseBorder }
+            if se.status == "approved" { return emeraldBorder }
+        }
         if step.needs_attention || step.needs_reverify {
             return BridgeTheme.amberBorder
         }
@@ -884,9 +952,341 @@ struct OriginalStepVerticalRowView: View {
                 }
                 .buttonStyle(.plain)
 
-                // Inline Expanded Step Details (`Bridge V2 Workflow Review Screen-iphone.png`)
+                // Inline Expanded Step Details (`Bridge V2 Workflow Review Screen-iphone.png` + Mobile Scope Expansion Reference)
                 if isExpanded {
                     Divider().overlay(BridgeTheme.borderSubtle)
+
+                    // 0. Flowcard Scope Expansion Card (State 1: Rose Pending / State 3: Emerald Saved + Explicit `Chạy bước sửa`)
+                    if let se = step.scope_expansion, se.status == "pending" {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .top, spacing: 8) {
+                                Image(systemName: "exclamationmark.circle.fill")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundStyle(roseFg)
+                                Text(se.status_label)
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .foregroundStyle(roseFg)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 4)
+                                if !se.score_badge.isEmpty {
+                                    Text(se.score_badge)
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .foregroundStyle(roseFg)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Color.white)
+                                        .clipShape(Capsule())
+                                        .overlay(Capsule().stroke(roseBorder, lineWidth: 1))
+                                }
+                            }
+
+                            Text(se.summary)
+                                .font(.system(size: 12.8))
+                                .foregroundStyle(BridgeTheme.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Tệp đề nghị bổ sung")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(BridgeTheme.textMuted)
+                                    ForEach(se.proposed_add_paths, id: \.self) { p in
+                                        HStack(alignment: .top, spacing: 6) {
+                                            Image(systemName: "doc.badge.plus")
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .foregroundStyle(BridgeTheme.primaryBlue)
+                                                .padding(.top, 2)
+                                            Text(p)
+                                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                                .foregroundStyle(BridgeTheme.textPrimary)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+                                }
+
+                                Divider().overlay(BridgeTheme.borderSubtle)
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Phạm vi hiện tại")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(BridgeTheme.textMuted)
+                                    ForEach(se.current_paths, id: \.self) { p in
+                                        HStack(alignment: .top, spacing: 6) {
+                                            Image(systemName: "doc.text")
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(BridgeTheme.textSecondary)
+                                                .padding(.top, 2)
+                                            Text(p)
+                                                .font(.system(size: 12, design: .monospaced))
+                                                .foregroundStyle(BridgeTheme.textSecondary)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+                                }
+
+                                Divider().overlay(BridgeTheme.borderSubtle)
+
+                                HStack(alignment: .top, spacing: 6) {
+                                    Image(systemName: "person.circle")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(BridgeTheme.textSecondary)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Người đề nghị")
+                                            .font(.system(size: 10.5, weight: .bold))
+                                            .foregroundStyle(BridgeTheme.textMuted)
+                                        Text(se.proposer_label)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(BridgeTheme.textSecondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(roseBorder.opacity(0.6), lineWidth: 1)
+                            )
+
+                            VStack(spacing: 8) {
+                                Button {
+                                    onOpenScopeReview(se)
+                                } label: {
+                                    HStack(spacing: 7) {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.system(size: 13.5, weight: .bold))
+                                        Text("Xem và duyệt phạm vi")
+                                            .font(.system(size: 13.5, weight: .bold))
+                                    }
+                                    .foregroundStyle(.white)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 11)
+                                    .background(BridgeTheme.primaryBlue)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+
+                                if let latestTurn = latestTurnForReport {
+                                    Button {
+                                        onInspectTurn(latestTurn)
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "doc.text.magnifyingglass")
+                                                .font(.system(size: 12.5, weight: .semibold))
+                                            Text("Xem bằng chứng")
+                                                .font(.system(size: 13, weight: .semibold))
+                                        }
+                                        .foregroundStyle(BridgeTheme.textPrimary)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 9.5)
+                                        .background(Color.white)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .stroke(BridgeTheme.borderStrong, lineWidth: 1)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(roseBg)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(roseBorder, lineWidth: 1.2)
+                        )
+                    } else if let se = step.scope_expansion, se.status == "approved" {
+                        let repairBusy = store.isActionBusy("scope_run_\(step.task_id)") || store.state.workflows.action_busy
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .center, spacing: 7) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundStyle(emeraldFg)
+                                Text(se.status_label)
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(emeraldFg)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 4)
+                                if !se.score_badge.isEmpty {
+                                    Text(se.score_badge)
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(emeraldFg)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Color.white)
+                                        .clipShape(Capsule())
+                                        .overlay(Capsule().stroke(emeraldBorder, lineWidth: 1))
+                                }
+                            }
+
+                            if !se.proposed_add_paths.isEmpty {
+                                Text("Đã thêm \(se.proposed_add_paths.joined(separator: ", ")).")
+                                    .font(.system(size: 12.2))
+                                    .foregroundStyle(BridgeTheme.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+
+                            if showSavedScopePaths {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text("Phạm vi hiện tại (\(se.current_paths.count) tệp)")
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .foregroundStyle(emeraldFg)
+                                    ForEach(se.current_paths, id: \.self) { p in
+                                        HStack(alignment: .top, spacing: 6) {
+                                            Image(systemName: "doc.text")
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(emeraldFg)
+                                                .padding(.top, 2)
+                                            Text(p)
+                                                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                                .foregroundStyle(BridgeTheme.textPrimary)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+                                }
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(emeraldBorder.opacity(0.7), lineWidth: 1)
+                                )
+                            }
+
+                            if showSavedNextStep {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "arrow.triangle.branch")
+                                            .font(.system(size: 11.5, weight: .bold))
+                                            .foregroundStyle(BridgeTheme.primaryBlue)
+                                        Text("Bước kế tiếp")
+                                            .font(.system(size: 11.5, weight: .bold))
+                                            .foregroundStyle(BridgeTheme.textPrimary)
+                                    }
+                                    Text(se.next_step_note)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(BridgeTheme.textSecondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(BridgeTheme.borderSubtle, lineWidth: 1)
+                                )
+                            }
+
+                            HStack(spacing: 8) {
+                                Button {
+                                    Haptics.tapLight()
+                                    showSavedScopePaths.toggle()
+                                } label: {
+                                    Label("Xem phạm vi", systemImage: "doc.on.doc")
+                                        .font(.system(size: 11.8, weight: .semibold))
+                                        .foregroundStyle(BridgeTheme.textPrimary)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .background(Color.white)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(BridgeTheme.borderStrong, lineWidth: 1))
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    Haptics.tapLight()
+                                    showSavedNextStep.toggle()
+                                } label: {
+                                    Label("Xem bước kế tiếp", systemImage: "list.bullet")
+                                        .font(.system(size: 11.8, weight: .semibold))
+                                        .foregroundStyle(BridgeTheme.textPrimary)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .background(Color.white)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(BridgeTheme.borderStrong, lineWidth: 1))
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            BusyActionButton(
+                                title: "▶ Chạy bước sửa",
+                                busyTitle: "Đang khởi chạy bước sửa...",
+                                style: .primaryBlue,
+                                isBusy: repairBusy,
+                                isEnabled: se.can_run_repair_step && !repairBusy
+                            ) {
+                                onRunRepairAfterScope(se)
+                            }
+
+                            HStack(alignment: .top, spacing: 6) {
+                                Image(systemName: "info.circle")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(BridgeTheme.primaryBlue)
+                                    .padding(.top, 1)
+                                Text("Chạy bước sửa sẽ kích hoạt đúng 1 lượt: Neon sửa → Carbon kiểm chứng độc lập → Codex duyệt kỹ thuật.")
+                                    .font(.system(size: 11.2))
+                                    .foregroundStyle(BridgeTheme.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(BridgeTheme.primaryBlueSoft)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(emeraldBg)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(emeraldBorder, lineWidth: 1.2)
+                        )
+                    } else if let se = step.scope_expansion, se.status == "rejected" {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("✕ \(se.status_label)")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundStyle(Color(red: 0.45, green: 0.24, blue: 0.04))
+                            Text(se.decision_note.isEmpty ? "Đã giữ nguyên phạm vi cũ. Bước vẫn đang chờ bạn xử lý." : se.decision_note)
+                                .font(.system(size: 12))
+                                .foregroundStyle(BridgeTheme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(BridgeTheme.amberSoft)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(BridgeTheme.amberBorder, lineWidth: 1))
+                    }
+
+                    // Manual DA3 file selection trigger on flowcard (when no pending scope request & idle)
+                    if !store.state.workflows.action_busy && (step.scope_expansion == nil || step.scope_expansion?.status != "pending") {
+                        Button(action: onOpenManualScopeRequest) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "plus.circle")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                Text("Đề nghị thêm tệp vào phạm vi (DA3)")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                            }
+                            .foregroundStyle(BridgeTheme.primaryBlue)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8.5)
+                            .background(BridgeTheme.primaryBlueSoft.opacity(0.6))
+                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .stroke(BridgeTheme.primaryBlueBorder, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
 
                     // 1. Colored Result / Issue Callout Box (`Kết quả`, `Ảnh hưởng`, `Việc cần làm`, + `Lịch sử nghiệm thu` if `Cần kiểm tra lại`)
                     let issueTone = step.needs_attention ? "red" : step.status_tone
@@ -1653,6 +2053,384 @@ struct StepInspectorSheetView: View {
                 }
             } else if andCopy {
                 store.copyToClipboard(effectivePromptText)
+            }
+        }
+    }
+}
+
+// MARK: - Scope Expansion DA3 Review Bottom Sheet (Mobile Reference State 2)
+
+struct ScopeExpansionReviewSheetView: View {
+    @ObservedObject var store: MobileSyncStore
+    let item: WorkflowsView.ScopeReviewSheetItem
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var detailsExpanded: Bool = false
+    @State private var inlineError: String = ""
+
+    private var liveScope: MobileScopeExpansionDto {
+        store.state.workflows.original_steps
+            .first(where: { $0.task_id == item.taskId })?
+            .scope_expansion ?? item.scope
+    }
+
+    private var isBusy: Bool {
+        store.isActionBusy("scope_dec_\(liveScope.approval_id)")
+    }
+
+    private let roseBg = Color(red: 1.0, green: 0.945, blue: 0.953)
+    private let roseBorder = Color(red: 0.992, green: 0.643, blue: 0.686)
+    private let roseFg = Color(red: 0.745, green: 0.071, blue: 0.235)
+    private let greenPillBg = Color(red: 0.863, green: 0.988, blue: 0.906)
+    private let greenPillBorder = Color(red: 0.525, green: 0.937, blue: 0.675)
+    private let greenPillFg = Color(red: 0.086, green: 0.396, blue: 0.204)
+
+    var body: some View {
+        let se = liveScope
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    // Header metadata
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Text("Bổ sung \(se.proposed_add_paths.count) tệp vào \(item.taskId)")
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundStyle(BridgeTheme.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            if !se.score_badge.isEmpty {
+                                Text(se.score_badge)
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundStyle(roseFg)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(roseBg)
+                                    .clipShape(Capsule())
+                                    .overlay(Capsule().stroke(roseBorder, lineWidth: 1))
+                            }
+                        }
+
+                        Label("Người đề nghị: \(se.proposer_label)", systemImage: "person.fill")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(BridgeTheme.textSecondary)
+                    }
+
+                    // 2-Column Comparison Box (`Phạm vi hiện tại` | `Phạm vi sau khi duyệt`)
+                    HStack(alignment: .top, spacing: 0) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Phạm vi hiện tại")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(BridgeTheme.textPrimary)
+
+                            ForEach(se.current_paths, id: \.self) { path in
+                                HStack(alignment: .top, spacing: 5) {
+                                    Image(systemName: "doc.text")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(BridgeTheme.textSecondary)
+                                        .padding(.top, 2)
+                                    Text(path)
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .foregroundStyle(BridgeTheme.textPrimary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(7)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(BridgeTheme.borderSubtle, lineWidth: 1))
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Divider().overlay(BridgeTheme.borderSubtle)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Phạm vi sau khi duyệt")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(BridgeTheme.textPrimary)
+
+                            ForEach(se.after_paths, id: \.self) { path in
+                                let isAdded = se.proposed_add_paths.contains { $0.caseInsensitiveCompare(path) == .orderedSame }
+                                HStack(alignment: .top, spacing: 5) {
+                                    Image(systemName: isAdded ? "plus" : "doc.text")
+                                        .font(.system(size: 11, weight: isAdded ? .bold : .regular))
+                                        .foregroundStyle(isAdded ? greenPillFg : BridgeTheme.textSecondary)
+                                        .padding(.top, 2)
+                                    Text(path)
+                                        .font(.system(size: 11.5, weight: isAdded ? .bold : .regular, design: .monospaced))
+                                        .foregroundStyle(isAdded ? greenPillFg : BridgeTheme.textPrimary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(7)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(isAdded ? greenPillBg : Color.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .stroke(isAdded ? greenPillBorder : BridgeTheme.borderSubtle, lineWidth: 1)
+                                )
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .background(BridgeTheme.bgShell)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(BridgeTheme.borderSubtle, lineWidth: 1))
+
+                    // Info banner explaining 2-step separation
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "info.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(BridgeTheme.primaryBlue)
+                            .padding(.top, 1)
+                        Text("Việc duyệt cập nhật danh sách tệp mục tiêu của task. Bạn sẽ chọn thời điểm chạy lại bước sửa sau khi phạm vi được lưu.")
+                            .font(.system(size: 12.2))
+                            .foregroundStyle(Color(red: 0.12, green: 0.23, blue: 0.54))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(BridgeTheme.primaryBlueSoft)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(BridgeTheme.primaryBlueBorder, lineWidth: 1))
+
+                    if !inlineError.isEmpty {
+                        Text(inlineError)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(roseFg)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(roseBg)
+                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(roseBorder, lineWidth: 1))
+                    }
+
+                    // Collapsible details & evidence
+                    BridgeCard {
+                        DisclosureGroup(isExpanded: $detailsExpanded) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Lý do: \(se.reason)")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(BridgeTheme.textPrimary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if !se.evidence_excerpt.isEmpty && se.evidence_excerpt != se.reason {
+                                    Text("Bằng chứng: \(se.evidence_excerpt)")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(BridgeTheme.textSecondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Text("Bước phát hiện: \(se.detected_step_label)")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(BridgeTheme.textMuted)
+                            }
+                            .padding(.top, 6)
+                        } label: {
+                            Text("Chi tiết yêu cầu & bằng chứng")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(BridgeTheme.textPrimary)
+                        }
+                    }
+
+                    // 3 Stacked Buttons matching Mobile Reference
+                    VStack(spacing: 9) {
+                        BusyActionButton(
+                            title: "✓ Duyệt thêm \(se.proposed_add_paths.count) tệp",
+                            busyTitle: "Đang lưu phạm vi...",
+                            style: .primaryBlue,
+                            isBusy: isBusy,
+                            isEnabled: se.can_approve_da3 && !isBusy
+                        ) {
+                            inlineError = ""
+                            store.decideScopeExpansion(
+                                approvalId: se.approval_id,
+                                approve: true,
+                                expectedBasePaths: item.scope.current_paths,
+                                onError: { err in
+                                    inlineError = err
+                                },
+                                onSuccess: {
+                                    dismiss()
+                                }
+                            )
+                        }
+
+                        Button {
+                            guard !isBusy, se.can_approve_da3 else { return }
+                            Haptics.tapLight()
+                            inlineError = ""
+                            store.decideScopeExpansion(
+                                approvalId: se.approval_id,
+                                approve: false,
+                                expectedBasePaths: item.scope.current_paths,
+                                onError: { err in
+                                    inlineError = err
+                                },
+                                onSuccess: {
+                                    dismiss()
+                                }
+                            )
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 12.5, weight: .bold))
+                                Text("Từ chối yêu cầu")
+                                    .font(.system(size: 13.5, weight: .bold))
+                            }
+                            .foregroundStyle(roseFg)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 11)
+                            .background(roseBg)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(roseBorder, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isBusy || !se.can_approve_da3)
+
+                        Button {
+                            Haptics.tapLight()
+                            dismiss()
+                        } label: {
+                            Text("Quay lại")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(BridgeTheme.textPrimary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(Color.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(BridgeTheme.borderStrong, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isBusy)
+                    }
+                }
+                .padding(16)
+            }
+            .background(Color.white)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(BridgeTheme.textMuted)
+                    }
+                    .disabled(isBusy)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Manual DA3 File Scope Expansion Request Sheet
+
+struct ManualScopeRequestSheetView: View {
+    @ObservedObject var store: MobileSyncStore
+    let step: MobileOriginalStepDto
+    let onCreated: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var pathsInput: String = ""
+    @State private var reasonInput: String = ""
+    @State private var inlineError: String = ""
+
+    private var isBusy: Bool {
+        store.isActionBusy("scope_req_\(step.task_id)")
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Chọn thêm tệp cho \(step.task_id)")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(BridgeTheme.textPrimary)
+
+                    if !step.target_paths.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Phạm vi hiện tại")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundStyle(BridgeTheme.textMuted)
+                            Text(step.target_paths.joined(separator: "\n"))
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(BridgeTheme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Đường dẫn tệp cần thêm (ngăn cách bằng dấu phẩy)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(BridgeTheme.textPrimary)
+                        TextField("src/main/ipc/renderProjectVideo.test.ts", text: $pathsInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled(true)
+                            .font(.system(size: 13, design: .monospaced))
+                            .padding(10)
+                            .background(BridgeTheme.bgShell)
+                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(BridgeTheme.borderStrong, lineWidth: 1))
+                    }
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Lý do mở rộng phạm vi")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(BridgeTheme.textPrimary)
+                        TextField("Cần tách luồng đo SSIM/PSNR trong tệp kiểm thử...", text: $reasonInput, axis: .vertical)
+                            .lineLimit(2...5)
+                            .font(.system(size: 13))
+                            .padding(10)
+                            .background(BridgeTheme.bgShell)
+                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(BridgeTheme.borderStrong, lineWidth: 1))
+                    }
+
+                    if !inlineError.isEmpty {
+                        Text(inlineError)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(BridgeTheme.dangerRed)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    BusyActionButton(
+                        title: "Tạo yêu cầu xem & duyệt",
+                        busyTitle: "Đang kiểm tra tệp...",
+                        style: .primaryBlue,
+                        isBusy: isBusy,
+                        isEnabled: !pathsInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            && !reasonInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            && !isBusy
+                    ) {
+                        let parsed = pathsInput
+                            .split(whereSeparator: { $0 == "," || $0 == "\n" || $0 == ";" })
+                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .filter { !$0.isEmpty }
+                        inlineError = ""
+                        store.requestScopeExpansion(
+                            taskId: step.task_id,
+                            addPaths: parsed,
+                            reason: reasonInput.trimmingCharacters(in: .whitespacesAndNewlines),
+                            onError: { err in
+                                inlineError = err
+                            },
+                            onSuccess: {
+                                onCreated()
+                            }
+                        )
+                    }
+                }
+                .padding(16)
+            }
+            .background(Color.white)
+            .navigationTitle("Thêm tệp phạm vi (DA3)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Quay lại") { dismiss() }
+                        .disabled(isBusy)
+                }
             }
         }
     }

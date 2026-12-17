@@ -781,6 +781,7 @@ final class MobileSyncStore: ObservableObject {
         action: String,
         payload: [String: JSONValue] = [:],
         successToast: String? = nil,
+        onError: ((String) -> Void)? = nil,
         onResponse: ((CommandResponseDto) -> Void)? = nil
     ) {
         guard let ep = endpoint else {
@@ -856,30 +857,106 @@ final class MobileSyncStore: ObservableObject {
                     onResponse?(decoded)
                 } else {
                     Haptics.notifyWarning()
-                    self.showToast(decoded.error ?? decoded.message ?? "Thao tác không thành công.", tone: "red")
+                    let errMsg = decoded.error ?? decoded.message ?? "Thao tác không thành công."
+                    self.showToast(errMsg, tone: "red")
+                    onError?(errMsg)
                 }
             } catch let decErr as DecodingError {
                 if !Task.isCancelled {
                     Haptics.notifyWarning()
-                    self.showToast("Lỗi giải mã phản hồi lệnh: \(describeDecodingError(decErr))", tone: "red")
+                    let errMsg = "Lỗi giải mã phản hồi lệnh: \(describeDecodingError(decErr))"
+                    self.showToast(errMsg, tone: "red")
+                    onError?(errMsg)
                 }
             } catch let urlErr as URLError {
                 if !Task.isCancelled {
                     Haptics.notifyWarning()
-                    if urlErr.code == .appTransportSecurityRequiresSecureConnection {
-                        self.showToast("Lỗi ATS khi gửi lệnh tới PC.", tone: "red")
-                    } else {
-                        self.showToast("Lỗi mạng Tailscale tới PC (URLError \(urlErr.code.rawValue)).", tone: "red")
-                    }
+                    let errMsg = urlErr.code == .appTransportSecurityRequiresSecureConnection
+                        ? "Lỗi ATS khi gửi lệnh tới PC."
+                        : "Lỗi mạng Tailscale tới PC (URLError \(urlErr.code.rawValue))."
+                    self.showToast(errMsg, tone: "red")
+                    onError?(errMsg)
                 }
             } catch {
                 if !Task.isCancelled {
                     Haptics.notifyWarning()
-                    self.showToast("Lỗi kết nối Tailscale tới PC: \(error.localizedDescription)", tone: "red")
+                    let errMsg = "Lỗi kết nối Tailscale tới PC: \(error.localizedDescription)"
+                    self.showToast(errMsg, tone: "red")
+                    onError?(errMsg)
                 }
             }
         }
         activeCommandTasks[busyKey] = task
+    }
+
+    // MARK: - Flowcard Scope Expansion Commands (DA3 Approve/Reject + Explicit 1-Turn Repair)
+
+    func requestScopeExpansion(
+        taskId: String,
+        addPaths: [String],
+        reason: String,
+        onError: ((String) -> Void)? = nil,
+        onSuccess: (() -> Void)? = nil
+    ) {
+        let jsonPaths = addPaths.map { JSONValue.string($0) }
+        dispatchCommand(
+            busyKey: "scope_req_\(taskId)",
+            action: "request_scope_expansion",
+            payload: [
+                "task_id": .string(taskId),
+                "add_paths": .array(jsonPaths),
+                "reason": .string(reason)
+            ],
+            onError: onError,
+            onResponse: { _ in
+                onSuccess?()
+            }
+        )
+    }
+
+    func decideScopeExpansion(
+        approvalId: String,
+        approve: Bool,
+        expectedBasePaths: [String],
+        note: String = "",
+        onError: ((String) -> Void)? = nil,
+        onSuccess: (() -> Void)? = nil
+    ) {
+        let jsonBase = expectedBasePaths.map { JSONValue.string($0) }
+        dispatchCommand(
+            busyKey: "scope_dec_\(approvalId)",
+            action: "decide_scope_expansion",
+            payload: [
+                "approval_id": .string(approvalId),
+                "decision": .string(approve ? "approve" : "reject"),
+                "expected_base_paths": .array(jsonBase),
+                "note": .string(note)
+            ],
+            onError: onError,
+            onResponse: { _ in
+                onSuccess?()
+            }
+        )
+    }
+
+    func runRepairStepAfterScope(
+        taskId: String,
+        approvalId: String,
+        onError: ((String) -> Void)? = nil,
+        onSuccess: (() -> Void)? = nil
+    ) {
+        dispatchCommand(
+            busyKey: "scope_run_\(taskId)",
+            action: "run_repair_step_after_scope",
+            payload: [
+                "task_id": .string(taskId),
+                "approval_id": .string(approvalId)
+            ],
+            onError: onError,
+            onResponse: { _ in
+                onSuccess?()
+            }
+        )
     }
 
     /// Cancels a locally tracked busy operation AND sends authoritative cancel command to PC so Ready state restores cleanly.
