@@ -921,7 +921,7 @@ final class MobileSyncStore: ObservableObject {
             successToast: "",
             onError: onError,
             onResponse: { resp in
-                if case .object(let obj) = resp.data {
+                if let obj = resp.data {
                     var files: [String] = []
                     if case .array(let arr) = obj["files"] {
                         files = arr.compactMap { v in
@@ -975,7 +975,7 @@ final class MobileSyncStore: ObservableObject {
             onResponse: { resp in
                 self.scopeFlowcardErrors.removeValue(forKey: taskId)
                 var apId = ""
-                if case .object(let obj) = resp.data, case .string(let id) = obj["approval_id"] {
+                if let obj = resp.data, case .string(let id) = obj["approval_id"] {
                     apId = id
                 }
                 onSuccess?(apId)
