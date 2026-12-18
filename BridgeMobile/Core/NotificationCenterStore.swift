@@ -225,6 +225,7 @@ final class NotificationCenterStore: ObservableObject {
                 title: title,
                 body: body,
                 tone: tone,
+                targetPage: tPage,
                 targetTaskId: tTask,
                 targetPlanUid: tPlan,
                 allowSoundAndLockscreen: allowSound
@@ -339,7 +340,6 @@ final class NotificationCenterStore: ObservableObject {
 
     func reconcile(against state: MobileSyncStateDto) {
         var didChange = false
-        var syncedResolvedBannerTitle: String? = nil
 
         let allPlans: [MobilePlanCardDto] = state.group_messages.compactMap { $0.plan_card }
             + (state.slots.first(where: { $0.slot_id == "codex" })?.messages.compactMap { $0.plan_card } ?? [])
@@ -354,7 +354,6 @@ final class NotificationCenterStore: ObservableObject {
                 items[idx].resolution = .resolvedOnPC
                 items[idx].resolvedNote = "Đã phê duyệt thành \(matchedPlan.linked_task_id)"
                 didChange = true
-                syncedResolvedBannerTitle = items[idx].title
                 continue
             }
 
@@ -370,7 +369,6 @@ final class NotificationCenterStore: ObservableObject {
                         items[idx].resolution = .resolvedOnPC
                         items[idx].resolvedNote = "Quyền hoặc phạm vi đã được cập nhật"
                         didChange = true
-                        syncedResolvedBannerTitle = items[idx].title
                     }
                 }
             }
@@ -387,22 +385,6 @@ final class NotificationCenterStore: ObservableObject {
 
         if didChange {
             persistItems()
-            if let resolvedTitle = syncedResolvedBannerTitle, preferences.inAppBannersEnabled {
-                enqueueBanner(
-                    NotificationBannerPayload(
-                        id: "pc_sync_\(UUID().uuidString)",
-                        variant: .pcSyncedResolution,
-                        level: .n1Info,
-                        title: "Đã cập nhật trạng thái từ PC",
-                        body: resolvedTitle,
-                        targetPage: -1,
-                        targetSlot: -1,
-                        targetTaskId: "",
-                        targetPlanUid: "",
-                        notificationItemId: nil
-                    )
-                )
-            }
         }
     }
 
@@ -515,33 +497,33 @@ final class NotificationCenterStore: ObservableObject {
         title: String,
         body: String,
         tone: String,
+        targetPage: Int,
         targetTaskId: String,
         targetPlanUid: String,
         allowSoundAndLockscreen: Bool
     ) -> (BridgeNotificationLevel, BridgeNotificationCategory, Bool) {
+        // Strict rule: autonomous Flowcard progress, normal chat replies, retries, and already-completed
+        // steps MUST stay silent In-App Only (`n1Info`, no banner popup, no sound/haptic, no lock-screen push).
+        if !allowSoundAndLockscreen {
+            let cat: BridgeNotificationCategory = !targetTaskId.isEmpty
+                ? .workflowProgress
+                : (targetPage == 0 ? .agentReply : .workflowProgress)
+            return (.n1Info, cat, false)
+        }
         let low = "\(title) \(body)".lowercased()
         if !targetPlanUid.isEmpty || low.contains("kế hoạch") {
             return (.n3DecisionRequired, .planProposal, true)
         }
-        if low.contains("phạm vi") || low.contains("quyền ghi") || low.contains("phê duyệt") || low.contains("chờ bạn") {
+        if low.contains("phạm vi") || low.contains("quyền ghi") || low.contains("duyệt quyền") || low.contains("phê duyệt") || low.contains("tái đánh giá") || low.contains("chờ bạn") {
             return (.n3DecisionRequired, .permissionScope, true)
         }
         if low.contains("nghiệm thu") {
             return (.n3DecisionRequired, .acceptance, true)
         }
         if tone.lowercased() == "red" || low.contains("nghiêm trọng") || low.contains("hết ngân sách") || low.contains("mất kết nối") {
-            return (.n4Critical, .budgetAndSystem, false)
+            return (.n4Critical, .budgetAndSystem, true)
         }
-        if low.contains("tự thử lại") || low.contains("chuyển bước") {
-            return (.n0Internal, .workflowProgress, false)
-        }
-        if !targetTaskId.isEmpty {
-            return (.n2ImportantResult, .workflowProgress, allowSoundAndLockscreen)
-        }
-        if allowSoundAndLockscreen {
-            return (.n2ImportantResult, .agentReply, false)
-        }
-        return (.n1Info, .connectionHealth, false)
+        return (.n3DecisionRequired, !targetTaskId.isEmpty ? .workflowProgress : .agentReply, true)
     }
 
     private func isCategoryEnabled(_ category: BridgeNotificationCategory) -> Bool {
