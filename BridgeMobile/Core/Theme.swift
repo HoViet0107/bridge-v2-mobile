@@ -270,6 +270,7 @@ struct StatusPill: View {
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(palette.fg)
                 .lineLimit(1)
+                .minimumScaleFactor(0.82)
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
@@ -363,11 +364,14 @@ struct BusyActionButton: View {
                 }
                 Text(isBusy ? busyTitle : title)
                     .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 42)
             .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.vertical, 8)
             .foregroundStyle(foregroundColor)
             .background(backgroundColor)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))

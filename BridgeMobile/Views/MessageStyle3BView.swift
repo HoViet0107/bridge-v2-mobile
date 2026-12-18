@@ -36,6 +36,7 @@ enum Style3BContentBlock: Identifiable, Equatable {
     case bulletItem(id: String, marker: String, indent: Int, text: String)
     case codeBlock(id: String, language: String, code: String)
     case fileTable(id: String, title: String?, entries: [Style3BFileEntry])
+    case markdownTable(id: String, headers: [String], rows: [[String]])
     case conclusionCallout(id: String, label: String, body: String, tone: String)
 
     var id: String {
@@ -45,6 +46,7 @@ enum Style3BContentBlock: Identifiable, Equatable {
              .bulletItem(let id, _, _, _),
              .codeBlock(let id, _, _),
              .fileTable(let id, _, _),
+             .markdownTable(let id, _, _),
              .conclusionCallout(let id, _, _, _):
             return id
         }
@@ -121,6 +123,7 @@ enum Style3BMessageParser {
         var headlineTitle: String? = nil
         var blocks: [Style3BContentBlock] = []
         var pendingTableFiles: [Style3BFileEntry] = []
+        var pendingMarkdownTableRows: [[String]] = []
         var inlineCitedFiles: [Style3BFileEntry] = []
         var seenTableFullPaths = Set<String>()
         var conclusionBlocks: [Style3BContentBlock] = []
@@ -147,6 +150,50 @@ enum Style3BMessageParser {
             pendingTableFiles.removeAll(keepingCapacity: true)
         }
 
+        func isMarkdownSeparatorRow(_ cells: [String]) -> Bool {
+            guard !cells.isEmpty else { return false }
+            return cells.allSatisfy { cell in
+                let c = cell.trimmingCharacters(in: .whitespaces)
+                guard !c.isEmpty else { return false }
+                let allowed = CharacterSet(charactersIn: "-:")
+                return c.unicodeScalars.allSatisfy { allowed.contains($0) } && c.contains("-")
+            }
+        }
+
+        func splitMarkdownPipeRow(_ trimmedLine: String) -> [String]? {
+            guard trimmedLine.contains("|") else { return nil }
+            var body = trimmedLine
+            if body.hasPrefix("|") { body = String(body.dropFirst()) }
+            if body.hasSuffix("|") { body = String(body.dropLast()) }
+            let cells = body.split(separator: "|", omittingEmptySubsequences: false)
+                .map { String($0).trimmingCharacters(in: .whitespaces) }
+            guard cells.count >= 2 else { return nil }
+            return cells
+        }
+
+        func flushPendingMarkdownTable() {
+            guard !pendingMarkdownTableRows.isEmpty else { return }
+            if pendingMarkdownTableRows.count >= 2 && isMarkdownSeparatorRow(pendingMarkdownTableRows[1]) {
+                let rawHeaders = pendingMarkdownTableRows[0]
+                let headers = rawHeaders.map {
+                    cleanInlineFileLinksAndFormatting($0, workspacePath: workspacePath, nextOrdinal: nextFileOrdinal, collectInto: &inlineCitedFiles)
+                }
+                let dataRows = pendingMarkdownTableRows.dropFirst(2).map { row in
+                    row.map {
+                        cleanInlineFileLinksAndFormatting($0, workspacePath: workspacePath, nextOrdinal: nextFileOrdinal, collectInto: &inlineCitedFiles)
+                    }
+                }
+                blocks.append(.markdownTable(id: nextId("mdt"), headers: headers, rows: Array(dataRows)))
+            } else {
+                for rawCells in pendingMarkdownTableRows {
+                    let joined = rawCells.joined(separator: " | ")
+                    let cleaned = cleanInlineFileLinksAndFormatting(joined, workspacePath: workspacePath, nextOrdinal: nextFileOrdinal, collectInto: &inlineCitedFiles)
+                    blocks.append(.paragraph(id: nextId("p"), text: cleaned))
+                }
+            }
+            pendingMarkdownTableRows.removeAll(keepingCapacity: true)
+        }
+
         // Pre-combine wrapped markdown links `[name](file:///...` split across soft linebreaks if any
         var mergedLines: [String] = []
         var idx = 0
@@ -168,6 +215,7 @@ enum Style3BMessageParser {
             // 1. Fenced Code Blocks (```...```)
             if trimmed.hasPrefix("```") {
                 flushPendingFileTable()
+                flushPendingMarkdownTable()
                 if inCodeFence {
                     blocks.append(.codeBlock(
                         id: nextId("code"),
@@ -191,8 +239,17 @@ enum Style3BMessageParser {
 
             if trimmed.isEmpty {
                 flushPendingFileTable()
+                flushPendingMarkdownTable()
                 continue
             }
+
+            // Pipe Markdown Table (`| col1 | col2 |`)
+            if let tableCells = splitMarkdownPipeRow(trimmed) {
+                flushPendingFileTable()
+                pendingMarkdownTableRows.append(tableCells)
+                continue
+            }
+            flushPendingMarkdownTable()
 
             // Horizontal rule (`---`)
             if trimmed == "---" || trimmed == "***" || trimmed == "___" {
@@ -269,6 +326,7 @@ enum Style3BMessageParser {
             ))
         }
         flushPendingFileTable()
+        flushPendingMarkdownTable()
 
         // Any inline `file:///` links cited inside prose that weren't already in a dedicated file table
         // get grouped into a compact Style 3B 2-column reference table so the user can always see their folder & tap for full path!
@@ -966,6 +1024,9 @@ struct MessageStyle3BBodyView: View {
         case .fileTable(_, let title, let entries):
             fileHashTableView(title: title, entries: entries)
 
+        case .markdownTable(_, let headers, let rows):
+            markdownPipeTableView(headers: headers, rows: rows)
+
         case .conclusionCallout(_, let label, let bodyText, let tone):
             let palette = BridgeTheme.toneColors(tone)
             HStack(alignment: .top, spacing: 8) {
@@ -986,6 +1047,59 @@ struct MessageStyle3BBodyView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .stroke(palette.border, lineWidth: 1)
+            )
+        }
+    }
+
+    // MARK: - General Markdown Pipe Table (Horizontally Scrollable Light Theme)
+
+    @ViewBuilder
+    private func markdownPipeTableView(headers: [String], rows: [[String]]) -> some View {
+        let colCount = max(headers.count, rows.map(\.count).max() ?? 1)
+        ScrollView(.horizontal, showsIndicators: true) {
+            VStack(spacing: 0) {
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(0..<colCount, id: \.self) { colIdx in
+                        let title = colIdx < headers.count ? headers[colIdx] : ""
+                        Text(Style3BInlineMarkdown.render(title, baseColor: UIColor(BridgeTheme.textPrimary)))
+                            .font(.system(size: 11.5, weight: .bold))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 7)
+                            .frame(minWidth: colIdx == 0 ? 150 : 120, maxWidth: 260, alignment: .leading)
+                        if colIdx + 1 < colCount {
+                            Divider().overlay(BridgeTheme.borderSubtle)
+                        }
+                    }
+                }
+                .background(Color(red: 0.965, green: 0.973, blue: 0.985))
+
+                ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
+                    Divider().overlay(BridgeTheme.borderSubtle)
+                    HStack(alignment: .top, spacing: 0) {
+                        ForEach(0..<colCount, id: \.self) { colIdx in
+                            let val = colIdx < row.count ? row[colIdx] : ""
+                            Text(Style3BInlineMarkdown.render(val, baseColor: UIColor(BridgeTheme.textSecondary)))
+                                .font(.system(size: 11.2))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 7)
+                                .frame(minWidth: colIdx == 0 ? 150 : 120, maxWidth: 260, alignment: .leading)
+                            if colIdx + 1 < colCount {
+                                Divider().overlay(BridgeTheme.borderSubtle)
+                            }
+                        }
+                    }
+                    .background(rowIdx % 2 == 1 ? BridgeTheme.bgSubtle.opacity(0.6) : Color.white)
+                }
+            }
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(BridgeTheme.borderSubtle, lineWidth: 1)
             )
         }
     }

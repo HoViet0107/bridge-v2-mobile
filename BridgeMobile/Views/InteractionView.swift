@@ -1033,29 +1033,34 @@ struct ChatMessageRow: View {
                                 .foregroundColor(accentBar)
                         )
 
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
                             Text(identity.shortName)
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundColor(BridgeTheme.textPrimary)
+                                .layoutPriority(1)
                             Text("· Slot \(identity.slotNumber)")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundColor(accentBar)
+                                .layoutPriority(1)
                             if isGroupChannel {
                                 Text("· \(identity.roleLabel)")
                                     .font(.system(size: 11))
                                     .foregroundColor(BridgeTheme.textSecondary)
                                     .lineLimit(1)
+                                    .truncationMode(.tail)
                             }
                         }
                         HStack(spacing: 6) {
                             Text(timestampLabel)
                                 .font(.system(size: 11))
                                 .foregroundColor(BridgeTheme.textMuted)
+                                .layoutPriority(1)
                             if !msg.model_badge.isEmpty {
                                 Text("· \(msg.model_badge)")
                                     .font(.system(size: 10, weight: .medium))
                                     .foregroundColor(BridgeTheme.textMuted)
+                                    .lineLimit(1)
                             }
                         }
                     }
@@ -1181,37 +1186,27 @@ struct ChatMessageRow: View {
                     .foregroundColor(BridgeTheme.textPrimary)
             }
 
-            HStack(spacing: 6) {
-                if !msg.flowcard_code.isEmpty {
-                    Text(msg.flowcard_code)
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundColor(BridgeTheme.primaryBlue)
-                }
-                if !msg.flowcard_turn_id.isEmpty, !msg.flowcard_turn_label.isEmpty {
-                    Text(msg.flowcard_turn_label)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(BridgeTheme.textSecondary)
-                }
-                if !msg.flowcard_status_label.isEmpty {
-                    let wp = BridgeTheme.toneColors(msg.flowcard_status_tone)
-                    Text(msg.flowcard_status_label)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(wp.fg)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(wp.bg))
-                }
-                Spacer()
-                if !msg.flowcard_task_id.isEmpty {
-                    Button {
-                        BridgeTheme.tapLight()
-                        store.navigateToWorkflowStep(msg.flowcard_task_id)
-                    } label: {
-                        Text(msg.flowcard_turn_id.isEmpty ? "Mở bước ›" : "Mở lượt Flowcard ›")
-                            .font(.system(size: 11, weight: .bold))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    if !msg.flowcard_code.isEmpty {
+                        Text(msg.flowcard_code)
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
                             .foregroundColor(BridgeTheme.primaryBlue)
                     }
-                    .buttonStyle(.plain)
+                    if !msg.flowcard_turn_id.isEmpty, !msg.flowcard_turn_label.isEmpty {
+                        Text(msg.flowcard_turn_label)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(BridgeTheme.textSecondary)
+                    }
+                    if !msg.flowcard_status_label.isEmpty {
+                        let wp = BridgeTheme.toneColors(msg.flowcard_status_tone)
+                        Text(msg.flowcard_status_label)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(wp.fg)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(wp.bg))
+                    }
                 }
             }
 
@@ -1220,6 +1215,27 @@ struct ChatMessageRow: View {
                 Text(fcTimes.joined(separator: " · "))
                     .font(.system(size: 11))
                     .foregroundColor(BridgeTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !msg.flowcard_task_id.isEmpty {
+                Button {
+                    BridgeTheme.tapLight()
+                    store.navigateToWorkflowStep(msg.flowcard_task_id)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.right.square")
+                        Text(msg.flowcard_turn_id.isEmpty ? "Mở bước" : "Mở lượt Flowcard")
+                    }
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundColor(BridgeTheme.primaryBlue)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(BridgeTheme.primaryBlueSoft))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(BridgeTheme.primaryBlueBorder, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
             }
 
             if !msg.flowcard_missing_note.isEmpty {
@@ -1351,14 +1367,21 @@ struct PlanProposalCardView: View {
                     .background(RoundedRectangle(cornerRadius: 8).fill(BridgeTheme.dangerSoft))
             }
 
-            HStack(spacing: 8) {
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: isApproved ? 2 : 1),
+                spacing: 8
+            ) {
                 Button(action: onOpenDetail) {
                     HStack(spacing: 5) {
                         Image(systemName: "list.bullet.rectangle")
-                        Text(isApproved ? "Xem lại kế hoạch" : "Xem chi tiết & Phê duyệt")
+                        Text(isApproved ? "Xem kế hoạch" : "Xem chi tiết & Phê duyệt")
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.85)
                     }
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.white)
+                    .padding(.horizontal, 10)
                     .frame(maxWidth: .infinity, minHeight: 42)
                     .background(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -1373,10 +1396,13 @@ struct PlanProposalCardView: View {
                         store.navigateToWorkflowStep(plan.linked_task_id)
                     } label: {
                         Text("Mở \(plan.linked_task_id) ›")
-                            .font(.system(size: 12, weight: .bold))
+                            .font(.system(size: 12.5, weight: .bold))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.85)
                             .foregroundColor(BridgeTheme.emerald)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 42)
+                            .padding(.horizontal, 10)
+                            .frame(maxWidth: .infinity, minHeight: 42)
                             .background(RoundedRectangle(cornerRadius: 10).fill(BridgeTheme.emeraldSoft))
                             .overlay(RoundedRectangle(cornerRadius: 10).stroke(BridgeTheme.emeraldBorder, lineWidth: 1))
                     }

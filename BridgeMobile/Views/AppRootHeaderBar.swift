@@ -74,6 +74,7 @@ struct AppRootHeaderBar: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(BridgeTheme.textPrimary)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundColor(BridgeTheme.textSecondary)
@@ -92,6 +93,7 @@ struct AppRootHeaderBar: View {
                 )
             }
             .buttonStyle(.plain)
+            .layoutPriority(0)
 
             Spacer(minLength: 4)
 
@@ -104,11 +106,14 @@ struct AppRootHeaderBar: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(conn.fg)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background(Capsule().fill(conn.bg))
             .overlay(Capsule().stroke(conn.border, lineWidth: 1))
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
 
             // Far Right: 4-State Notification Bell Button (>= 44x44pt)
             NotificationBellButton(

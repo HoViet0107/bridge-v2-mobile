@@ -876,6 +876,8 @@ struct MobileOriginalStepDto: Codable, Equatable, Identifiable {
     var counts_as_passed: Bool
     var needs_attention: Bool
     var needs_reverify: Bool
+    var needs_reassessment: Bool
+    var reassessment_budget_label: String
     var prior_acceptance_note: String
     var issue_headline: String
     var issue_detail: String
@@ -907,6 +909,8 @@ struct MobileOriginalStepDto: Codable, Equatable, Identifiable {
         self.counts_as_passed = (try? c.decode(Bool.self, forKey: .counts_as_passed)) ?? false
         self.needs_attention = (try? c.decode(Bool.self, forKey: .needs_attention)) ?? false
         self.needs_reverify = (try? c.decode(Bool.self, forKey: .needs_reverify)) ?? false
+        self.needs_reassessment = (try? c.decodeIfPresent(Bool.self, forKey: .needs_reassessment)) ?? false
+        self.reassessment_budget_label = (try? c.decodeIfPresent(String.self, forKey: .reassessment_budget_label)) ?? "0/2"
         self.prior_acceptance_note = (try? c.decode(String.self, forKey: .prior_acceptance_note)) ?? ""
         self.issue_headline = (try? c.decode(String.self, forKey: .issue_headline)) ?? ""
         self.issue_detail = (try? c.decode(String.self, forKey: .issue_detail)) ?? ""

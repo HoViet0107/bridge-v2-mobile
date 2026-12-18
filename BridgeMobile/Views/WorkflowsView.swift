@@ -338,6 +338,7 @@ struct WorkflowDetailTimelineView: View {
     @State private var showFastAcceptConfirm: Bool = false
     @State private var showCancelConfirm: Bool = false
     @State private var showStepsInspectorDrawer: Bool = false
+    @State private var pendingBannerConfirmAction: MobileBannerActionDto? = nil
 
     private var wf: MobileWorkflowsDto { store.state.workflows }
     private var isSyncedActiveTask: Bool { wf.active_task_id == taskId }
@@ -608,6 +609,47 @@ struct WorkflowDetailTimelineView: View {
         } message: {
             Text("Thao tác này dừng lượt điều phối hiện tại nhưng vẫn giữ nguyên dữ liệu lịch sử.")
         }
+        .alert(
+            pendingBannerConfirmAction?.label ?? "Xác nhận thao tác?",
+            isPresented: Binding(
+                get: { pendingBannerConfirmAction != nil },
+                set: { if !$0 { pendingBannerConfirmAction = nil } }
+            )
+        ) {
+            Button("Hủy", role: .cancel) {
+                pendingBannerConfirmAction = nil
+            }
+            Button("Xác nhận", role: .destructive) {
+                if let act = pendingBannerConfirmAction {
+                    pendingBannerConfirmAction = nil
+                    executeBannerAction(act)
+                }
+            }
+        } message: {
+            Text(pendingBannerConfirmAction?.confirm_prompt ?? "")
+        }
+    }
+
+    private func executeBannerAction(_ act: MobileBannerActionDto) {
+        if let tab = act.navigate_tab {
+            store.selectedTab = tab
+        }
+        guard !act.command.isEmpty else { return }
+        store.dispatchCommand(
+            busyKey: "banner_\(act.id)",
+            action: act.command,
+            payload: act.payload
+        )
+    }
+
+    private func bannerButtonStyle(_ raw: String) -> BusyActionButton.StyleKind {
+        switch raw.lowercased() {
+        case "success": return .emerald
+        case "warning": return .amber
+        case "danger": return .danger
+        case "secondary": return .outline
+        default: return .primaryBlue
+        }
     }
 
     // MARK: - Subviews inside WorkflowDetailTimelineView
@@ -652,32 +694,41 @@ struct WorkflowDetailTimelineView: View {
 
             Divider().overlay(BridgeTheme.borderSubtle)
 
-            // Row 2: Run / Pause / Resume / Stop Actions
-            HStack(spacing: 8) {
+            // Row 2: Run / Pause / Resume / Stop & Acceptance Jump in clean 2-column grid (zero clipping!)
+            let showRun = wf.is_paused || wf.control_state.lowercased().contains("run") || wf.can_run_primary
+            let showStop = wf.action_busy || wf.control_state.lowercased().contains("run")
+            let colCount = (showRun && showStop) ? 2 : (showRun ? 2 : 1)
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: colCount),
+                spacing: 8
+            ) {
                 if wf.is_paused {
                     BusyActionButton(
                         title: "Tiếp tục",
-                        systemImage: "play.fill",
+                        icon: "play.fill",
+                        style: .primaryBlue,
                         isBusy: store.isActionBusy("wf_resume"),
-                        tint: BridgeTheme.primaryBlue
+                        fullWidth: true
                     ) {
                         store.dispatchCommand(busyKey: "wf_resume", action: "resume_orchestration")
                     }
                 } else if wf.control_state.lowercased().contains("run") {
                     BusyActionButton(
                         title: "Tạm dừng",
-                        systemImage: "pause.fill",
+                        icon: "pause.fill",
+                        style: .amber,
                         isBusy: store.isActionBusy("wf_pause"),
-                        tint: BridgeTheme.amber
+                        fullWidth: true
                     ) {
                         store.dispatchCommand(busyKey: "wf_pause", action: "pause_orchestration")
                     }
                 } else if wf.can_run_primary {
                     BusyActionButton(
                         title: wf.run_button_label.isEmpty ? "Chạy bước kế" : wf.run_button_label,
-                        systemImage: "play.fill",
+                        icon: "play.fill",
+                        style: .primaryBlue,
                         isBusy: store.isActionBusy("wf_run") || wf.action_busy,
-                        tint: BridgeTheme.primaryBlue
+                        fullWidth: true
                     ) {
                         store.dispatchCommand(
                             busyKey: "wf_run",
@@ -687,39 +738,28 @@ struct WorkflowDetailTimelineView: View {
                     }
                 }
 
-                if wf.action_busy || wf.control_state.lowercased().contains("run") {
-                    Button {
+                if showStop {
+                    BusyActionButton(
+                        title: "Dừng quy trình",
+                        icon: "stop.fill",
+                        style: .danger,
+                        isBusy: wf.is_cancelling || store.isActionBusy("wf_cancel"),
+                        fullWidth: true
+                    ) {
                         showCancelConfirm = true
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "stop.fill")
-                            Text("Dừng")
-                        }
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(BridgeTheme.dangerRed)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 44)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(BridgeTheme.dangerSoft))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(BridgeTheme.dangerBorder, lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
                 }
 
-                Button {
-                    BridgeTheme.tapLight()
+                BusyActionButton(
+                    title: "Nghiệm thu (11)",
+                    icon: "checkmark.seal",
+                    style: .outline,
+                    fullWidth: true
+                ) {
                     withAnimation {
                         proxy.scrollTo("ACCEPTANCE_GATES", anchor: .top)
                     }
-                } label: {
-                    Text("Nghiệm thu (11)")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundColor(BridgeTheme.primaryBlue)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 44)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(BridgeTheme.primaryBlueSoft))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(BridgeTheme.primaryBlueBorder, lineWidth: 1))
                 }
-                .buttonStyle(.plain)
             }
         }
     }
@@ -751,6 +791,31 @@ struct WorkflowDetailTimelineView: View {
                     }
                 }
                 Spacer(minLength: 4)
+            }
+            let actions = wf.banner?.actions ?? []
+            if !actions.isEmpty {
+                let gridCols = actions.count >= 2 && actions.allSatisfy({ $0.label.count <= 26 }) ? 2 : 1
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: gridCols),
+                    spacing: 8
+                ) {
+                    ForEach(actions) { act in
+                        BusyActionButton(
+                            title: act.label,
+                            busyTitle: act.busy_label,
+                            style: bannerButtonStyle(act.style),
+                            isBusy: store.isActionBusy("banner_\(act.id)"),
+                            isEnabled: act.enabled && !wf.action_busy,
+                            fullWidth: true
+                        ) {
+                            if let prompt = act.confirm_prompt, !prompt.isEmpty {
+                                pendingBannerConfirmAction = act
+                            } else {
+                                executeBannerAction(act)
+                            }
+                        }
+                    }
+                }
             }
             if !wf.attention_task_id.isEmpty {
                 Button {
@@ -799,16 +864,18 @@ struct WorkflowDetailTimelineView: View {
             }
             .frame(height: 8)
 
-            HStack(spacing: 8) {
-                StatusPill(text: "\(wf.passed_steps_count) đạt KT", tone: wf.user_accepted ? "green" : "blue", showDot: false)
-                if wf.attention_steps_count > 0 {
-                    StatusPill(text: "\(wf.attention_steps_count) cần xử lý", tone: "amber", showDot: false)
-                }
-                if wf.reverify_steps_count > 0 {
-                    StatusPill(text: "\(wf.reverify_steps_count) KT lại", tone: "amber", showDot: false)
-                }
-                if wf.pending_steps_count > 0 {
-                    StatusPill(text: "\(wf.pending_steps_count) đang chờ", tone: "gray", showDot: false)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    StatusPill(text: "\(wf.passed_steps_count) đạt KT", tone: wf.user_accepted ? "green" : "blue", showDot: false)
+                    if wf.attention_steps_count > 0 {
+                        StatusPill(text: "\(wf.attention_steps_count) cần xử lý", tone: "amber", showDot: false)
+                    }
+                    if wf.reverify_steps_count > 0 {
+                        StatusPill(text: "\(wf.reverify_steps_count) KT lại", tone: "amber", showDot: false)
+                    }
+                    if wf.pending_steps_count > 0 {
+                        StatusPill(text: "\(wf.pending_steps_count) đang chờ", tone: "gray", showDot: false)
+                    }
                 }
             }
         }
@@ -993,6 +1060,7 @@ private struct WorkflowTimelineStepRow: View {
     let onSelectTurn: (MobileWorkflowTurnDto) -> Void
 
     @State private var showTurns: Bool = false
+    @State private var showAllScopePaths: Bool = false
 
     private var dotPalette: (fg: Color, bg: Color, border: Color) {
         if step.counts_as_passed {
@@ -1112,7 +1180,13 @@ private struct WorkflowTimelineStepRow: View {
                 // 07A / 10A / 10B: Scope Expansion Cards on Flowcard (Strict 2-Step DA3 -> Repair Run)
                 if let se = step.scope_expansion {
                     scopeExpansionCard(se: se, flowError: flowError)
-                } else if step.needs_attention && !wf.action_busy {
+                }
+
+                // Always allow adding another file manually when step is blocked/attention and not pending DA3 review
+                if (step.needs_attention || step.scope_expansion != nil)
+                    && step.scope_expansion?.status != "pending"
+                    && !wf.action_busy
+                {
                     Button(action: onOpenManualScope) {
                         HStack(spacing: 6) {
                             Image(systemName: "folder.badge.plus")
@@ -1128,14 +1202,36 @@ private struct WorkflowTimelineStepRow: View {
                 }
 
                 // 07B: Inline Blocker Resolution Buttons (Preserving existing orchestration commands)
-                if (step.needs_attention || step.needs_reverify) && wf.attention_task_id == step.task_id && !wf.action_busy {
-                    VStack(spacing: 7) {
+                let needsReassessAction = step.needs_reassessment
+                    || (wf.banner_kind == "reassessment" && step.task_id == wf.active_task_id)
+                if (step.needs_attention || step.needs_reverify || needsReassessAction)
+                    && wf.attention_task_id == step.task_id
+                    && !wf.action_busy
+                {
+                    VStack(spacing: 8) {
+                        if needsReassessAction {
+                            BusyActionButton(
+                                title: "Ghi nhận tái đánh giá (\(step.reassessment_budget_label))",
+                                icon: "arrow.triangle.2.circlepath",
+                                style: .amber,
+                                isBusy: store.isActionBusy("wf_reassess"),
+                                fullWidth: true
+                            ) {
+                                store.dispatchCommand(
+                                    busyKey: "wf_reassess",
+                                    action: "reassess_task",
+                                    payload: ["task_id": .string(step.task_id)]
+                                )
+                            }
+                        }
+
                         if wf.codex_connected_for_mediation {
                             BusyActionButton(
                                 title: "Nhờ Codex hòa giải vướng mắc",
-                                systemImage: "sparkles",
+                                icon: "sparkles",
+                                style: .primaryBlue,
                                 isBusy: store.isActionBusy("wf_codex_med"),
-                                tint: BridgeTheme.primaryBlue
+                                fullWidth: true
                             ) {
                                 store.dispatchCommand(
                                     busyKey: "wf_codex_med",
@@ -1145,12 +1241,17 @@ private struct WorkflowTimelineStepRow: View {
                             }
                         }
 
-                        HStack(spacing: 8) {
+                        let secondRowCols = (!needsReassessAction && step.needs_reverify) ? 2 : 1
+                        LazyVGrid(
+                            columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: secondRowCols),
+                            spacing: 8
+                        ) {
                             BusyActionButton(
                                 title: "Cấp quyền & Chạy lại",
-                                systemImage: "lock.open.fill",
+                                icon: "lock.open.fill",
+                                style: .amber,
                                 isBusy: store.isActionBusy("wf_grant"),
-                                tint: BridgeTheme.amber
+                                fullWidth: true
                             ) {
                                 store.dispatchCommand(
                                     busyKey: "wf_grant",
@@ -1159,12 +1260,13 @@ private struct WorkflowTimelineStepRow: View {
                                 )
                             }
 
-                            if step.needs_reverify {
+                            if !needsReassessAction && step.needs_reverify {
                                 BusyActionButton(
                                     title: "Tái đánh giá",
-                                    systemImage: "arrow.clockwise",
+                                    icon: "arrow.clockwise",
+                                    style: .primaryBlue,
                                     isBusy: store.isActionBusy("wf_reassess"),
-                                    tint: BridgeTheme.primaryBlue
+                                    fullWidth: true
                                 ) {
                                     store.dispatchCommand(
                                         busyKey: "wf_reassess",
@@ -1264,7 +1366,10 @@ private struct WorkflowTimelineStepRow: View {
                     }
                 }
             } else if isApprovedSaved {
-                ForEach(se.current_paths, id: \.self) { p in
+                let shownPaths = (showAllScopePaths || se.current_paths.count <= 4)
+                    ? se.current_paths
+                    : Array(se.current_paths.suffix(4))
+                ForEach(shownPaths, id: \.self) { p in
                     HStack(spacing: 6) {
                         Image(systemName: "doc.badge.checkmark")
                             .font(.system(size: 11))
@@ -1272,7 +1377,22 @@ private struct WorkflowTimelineStepRow: View {
                         Text(p)
                             .font(.system(size: 11.5, design: .monospaced))
                             .foregroundColor(BridgeTheme.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                }
+                if se.current_paths.count > 4 {
+                    Button {
+                        BridgeTheme.tapLight()
+                        showAllScopePaths.toggle()
+                    } label: {
+                        Text(showAllScopePaths
+                             ? "Thu gọn danh sách tệp"
+                             : "Xem tất cả \(se.current_paths.count) tệp (đang hiện 4 tệp mới nhất)")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(BridgeTheme.primaryBlue)
+                            .frame(minHeight: 28)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
 
@@ -1298,11 +1418,18 @@ private struct WorkflowTimelineStepRow: View {
                 }
                 .buttonStyle(.plain)
             } else if isApprovedSaved {
+                if step.needs_reassessment || !se.can_run_repair_step {
+                    Text("Cần bấm 'Ghi nhận tái đánh giá (\(step.reassessment_budget_label))' trước khi chạy bước sửa.")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(BridgeTheme.amber)
+                }
                 BusyActionButton(
                     title: "Chạy bước sửa",
-                    systemImage: "play.fill",
+                    icon: "play.fill",
+                    style: .primaryBlue,
                     isBusy: store.isActionBusy("run_repair_\(step.task_id)"),
-                    tint: BridgeTheme.primaryBlue
+                    isEnabled: se.can_run_repair_step && !step.needs_reassessment && !wf.action_busy,
+                    fullWidth: true
                 ) {
                     store.runRepairStepAfterScope(
                         taskId: step.task_id,
@@ -1365,6 +1492,22 @@ struct FlowcardStepDetailSheet: View {
                                 store: store,
                                 documentId: "fix_\(step.task_id)_\(step.fix_proposal_turn_id)",
                                 rawText: step.fix_proposal_text
+                            )
+                        }
+                    }
+
+                    if step.needs_reassessment {
+                        BusyActionButton(
+                            title: "Ghi nhận tái đánh giá (\(step.reassessment_budget_label))",
+                            icon: "arrow.triangle.2.circlepath",
+                            style: .amber,
+                            isBusy: store.isActionBusy("wf_reassess"),
+                            fullWidth: true
+                        ) {
+                            store.dispatchCommand(
+                                busyKey: "wf_reassess",
+                                action: "reassess_task",
+                                payload: ["task_id": .string(step.task_id)]
                             )
                         }
                     }

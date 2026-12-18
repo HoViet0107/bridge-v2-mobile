@@ -201,7 +201,8 @@ struct TurnReportSheetView: View {
 
                         if turn.can_retry && !store.state.workflows.action_busy && !turn.operation_id.isEmpty {
                             BusyActionButton(
-                                title: "↻ Chạy lại bước này",
+                                title: "Chạy lại bước này",
+                                icon: "arrow.clockwise",
                                 style: .primaryBlue,
                                 isBusy: store.isActionBusy("retry_\(turn.operation_id)"),
                                 fullWidth: true
@@ -463,6 +464,7 @@ struct ScopeExpansionReviewSheetView: View {
     @State private var frozenBasePaths: [String] = []
     @State private var driftDetected: Bool = false
     @State private var initialized: Bool = false
+    @State private var showAllScopePaths: Bool = false
 
     private var liveScope: MobileScopeExpansionDto {
         store.state.workflows.original_steps
@@ -594,11 +596,28 @@ struct ScopeExpansionReviewSheetView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 10) {
+                        let displayedCurrentPaths: [String] = (showAllScopePaths || se.current_paths.count <= 5)
+                            ? se.current_paths
+                            : Array(se.current_paths.suffix(4))
+                        let displayedAfterPaths: [String] = {
+                            if showAllScopePaths || dynamicAfterPaths.count <= 5 {
+                                return dynamicAfterPaths
+                            }
+                            let addedOnly = dynamicAfterPaths.filter { path in
+                                selectedPaths.contains { $0.caseInsensitiveCompare(path) == .orderedSame }
+                                    && !se.current_paths.contains { $0.caseInsensitiveCompare(path) == .orderedSame }
+                            }
+                            let existingTail = dynamicAfterPaths.filter { path in
+                                !addedOnly.contains { $0.caseInsensitiveCompare(path) == .orderedSame }
+                            }.suffix(3)
+                            return addedOnly + Array(existingTail)
+                        }()
+
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Phạm vi hiện tại (\(se.current_paths.count) tệp)")
                                 .font(.system(size: 11.8, weight: .bold))
                                 .foregroundStyle(BridgeTheme.textSecondary)
-                            ForEach(se.current_paths, id: \.self) { path in
+                            ForEach(displayedCurrentPaths, id: \.self) { path in
                                 HStack(alignment: .top, spacing: 6) {
                                     Image(systemName: "doc.text")
                                         .font(.system(size: 11))
@@ -623,7 +642,7 @@ struct ScopeExpansionReviewSheetView: View {
                             Text("Phạm vi sau khi duyệt (\(afterCount) tệp)")
                                 .font(.system(size: 11.8, weight: .bold))
                                 .foregroundStyle(greenPillFg)
-                            ForEach(dynamicAfterPaths, id: \.self) { path in
+                            ForEach(displayedAfterPaths, id: \.self) { path in
                                 let isAdded = selectedPaths.contains { $0.caseInsensitiveCompare(path) == .orderedSame }
                                     && !se.current_paths.contains { $0.caseInsensitiveCompare(path) == .orderedSame }
                                 HStack(alignment: .top, spacing: 6) {
@@ -645,6 +664,24 @@ struct ScopeExpansionReviewSheetView: View {
                                         .stroke(isAdded ? greenPillBorder : BridgeTheme.borderSubtle, lineWidth: 1)
                                 )
                             }
+                        }
+
+                        if se.current_paths.count > 5 || dynamicAfterPaths.count > 5 {
+                            Button {
+                                BridgeTheme.tapLight()
+                                showAllScopePaths.toggle()
+                            } label: {
+                                Text(showAllScopePaths
+                                     ? "Thu gọn danh sách tệp"
+                                     : "Xem tất cả \(max(se.current_paths.count, dynamicAfterPaths.count)) tệp trong phạm vi")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(BridgeTheme.primaryBlue)
+                                    .frame(maxWidth: .infinity, minHeight: 34)
+                                    .background(Color.white)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(BridgeTheme.borderSubtle, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .padding(11)
