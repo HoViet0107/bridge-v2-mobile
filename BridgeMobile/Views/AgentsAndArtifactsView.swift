@@ -17,11 +17,18 @@ struct AgentsView: View {
         }
         for s in store.state.slots {
             let sid = s.slot_id.lowercased()
-            if sid != "agent6" && !mainSlotOrder.contains(sid) {
+            if sid != "agent6" && sid != "neon_orchestrator" && sid != "carbon_orchestrator" && !mainSlotOrder.contains(sid) {
                 out.append(s)
             }
         }
         return out
+    }
+
+    private var orchestratorSlots: [MobileSlotDto] {
+        store.state.slots.filter {
+            let sid = $0.slot_id.lowercased()
+            return sid == "neon_orchestrator" || sid == "carbon_orchestrator" || $0.is_orchestrator
+        }
     }
 
     private var agent6Slot: MobileSlotDto? {
@@ -50,12 +57,12 @@ struct AgentsView: View {
                                 Text("Đặc vụ")
                                     .font(.system(size: 22, weight: .bold))
                                     .foregroundColor(BridgeTheme.textPrimary)
-                                Text("5 Slot vận hành chính & Agent 6 ngoài luồng")
+                                Text("5 Slot chính, 2 Orchestrator phục hồi & Agent 6")
                                     .font(.system(size: 13))
                                     .foregroundColor(BridgeTheme.textSecondary)
                             }
                             Spacer()
-                            StatusPill(text: "\(store.state.slots.filter { $0.is_connected }.count)/\(max(store.state.slots.count, 6)) online", tone: "blue", showDot: true)
+                            StatusPill(text: "\(store.state.slots.filter { $0.is_connected }.count)/\(max(store.state.slots.count, 8)) online", tone: "blue", showDot: true)
                         }
 
                         // Top Alert Banner for Pending Approvals / Recovery Issues (12)
@@ -111,6 +118,24 @@ struct AgentsView: View {
                                         BridgeTheme.tapLight()
                                         store.selectedAgentSlotId = slot.slot_id
                                         navPath = [slot.slot_id]
+                                    }
+                                }
+                            }
+
+                            // Dedicated V3.1 Recovery Orchestrators Section (07 & 08)
+                            if !orchestratorSlots.isEmpty {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("Đặc vụ điều phối phục hồi (Orchestrator · 07–08)")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(Color(red: 15 / 255, green: 118 / 255, blue: 110 / 255))
+                                        .padding(.horizontal, 2)
+
+                                    ForEach(orchestratorSlots) { orch in
+                                        AgentSlotSummaryRowCard(slot: orch, ownershipCount: ownershipCount(for: orch.slot_id)) {
+                                            BridgeTheme.tapLight()
+                                            store.selectedAgentSlotId = orch.slot_id
+                                            navPath = [orch.slot_id]
+                                        }
                                     }
                                 }
                             }
@@ -554,6 +579,51 @@ struct AgentSlotDetailView: View {
                                     tone: connecting ? "amber" : (slot.is_connected ? "green" : "gray"),
                                     showDot: true
                                 )
+                            }
+
+                            if slot.is_orchestrator {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Khả năng Runtime & Khôi phục phiên (Orchestrator)")
+                                        .font(.system(size: 12.5, weight: .bold))
+                                        .foregroundColor(Color(red: 15 / 255, green: 118 / 255, blue: 110 / 255))
+                                    if !slot.runtime_capabilities_label.isEmpty {
+                                        Text(slot.runtime_capabilities_label)
+                                            .font(.system(size: 11))
+                                            .foregroundColor(BridgeTheme.textSecondary)
+                                    }
+                                    if !slot.active_recovery_session_id.isEmpty {
+                                        Text("Phiên phục hồi: \(slot.active_recovery_session_id) · \(slot.active_recovery_workflow_id)")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundColor(BridgeTheme.textPrimary)
+                                    }
+                                    HStack(spacing: 10) {
+                                        Button("Khôi phục phiên") {
+                                            store.dispatchCommand(
+                                                busyKey: "reconn_\(slot.slot_id)",
+                                                action: "reconnect_slot",
+                                                payload: ["slot_id": .string(slot.slot_id)]
+                                            )
+                                        }
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .foregroundColor(Color(red: 15 / 255, green: 118 / 255, blue: 110 / 255))
+                                        Button("Mở lịch sử Orchestrator") {
+                                            store.navigateToOrchestratorHistory(slotId: slot.slot_id)
+                                        }
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundColor(BridgeTheme.primaryBlue)
+                                        if !slot.active_recovery_workflow_id.isEmpty {
+                                            Button("Về Flowcard") {
+                                                store.navigateToWorkflowStep(slot.active_recovery_workflow_id)
+                                            }
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .foregroundColor(BridgeTheme.amber)
+                                        }
+                                    }
+                                }
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 9).fill(Color(red: 240 / 255, green: 253 / 255, blue: 250 / 255)))
+                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color(red: 153 / 255, green: 246 / 255, blue: 228 / 255), lineWidth: 1))
                             }
 
                             if !slot.current_assignment.isEmpty {

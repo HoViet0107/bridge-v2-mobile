@@ -208,6 +208,8 @@ struct CommandRequestDto: Codable {
     var client_action_id: String
     var action: String
     var payload: [String: JSONValue]
+    var domain: String? = nil
+    var expected_revision: UInt64? = nil
 }
 
 struct CommandResponseDto: Codable {
@@ -297,6 +299,14 @@ struct MobileSyncStateDto: Codable, Equatable {
     var budgets: [MobileBudgetDto]
     var artifacts: [MobileArtifactDto]
     var settings: MobileSettingsDto
+    // V3.1 backwards-compatible metadata & revision map
+    var default_chat_mode: String
+    var max_no_progress_attempts: Int
+    var luna_model_id: String
+    var luna_effort: String
+    var allow_subagent_direct_call: Bool
+    var domain_revisions: [String: UInt64]
+    var v31_mode_suggestion: String
 
     init(
         server_boot_id: String = "",
@@ -316,7 +326,14 @@ struct MobileSyncStateDto: Codable, Equatable {
         governance: MobileGovernanceDto,
         budgets: [MobileBudgetDto],
         artifacts: [MobileArtifactDto],
-        settings: MobileSettingsDto
+        settings: MobileSettingsDto,
+        default_chat_mode: String = "exchange",
+        max_no_progress_attempts: Int = 3,
+        luna_model_id: String = "gpt-6-luna",
+        luna_effort: String = "low",
+        allow_subagent_direct_call: Bool = false,
+        domain_revisions: [String: UInt64] = ["workflow": 1, "chat": 1, "grants": 1, "artifacts": 1, "commit": 1],
+        v31_mode_suggestion: String = ""
     ) {
         self.server_boot_id = server_boot_id
         self.seq_id = seq_id
@@ -336,6 +353,13 @@ struct MobileSyncStateDto: Codable, Equatable {
         self.budgets = budgets
         self.artifacts = artifacts
         self.settings = settings
+        self.default_chat_mode = default_chat_mode
+        self.max_no_progress_attempts = max_no_progress_attempts
+        self.luna_model_id = luna_model_id
+        self.luna_effort = luna_effort
+        self.allow_subagent_direct_call = allow_subagent_direct_call
+        self.domain_revisions = domain_revisions
+        self.v31_mode_suggestion = v31_mode_suggestion
     }
 
     init(from decoder: Decoder) throws {
@@ -360,6 +384,14 @@ struct MobileSyncStateDto: Codable, Equatable {
         self.budgets = (try? c.decode([MobileBudgetDto].self, forKey: .budgets)) ?? []
         self.artifacts = (try? c.decode([MobileArtifactDto].self, forKey: .artifacts)) ?? []
         self.settings = (try? c.decode(MobileSettingsDto.self, forKey: .settings)) ?? MobileSettingsDto.empty
+        self.default_chat_mode = (try? c.decode(String.self, forKey: .default_chat_mode)) ?? "exchange"
+        self.max_no_progress_attempts = (try? c.decode(Int.self, forKey: .max_no_progress_attempts)) ?? 3
+        self.luna_model_id = (try? c.decode(String.self, forKey: .luna_model_id)) ?? "gpt-6-luna"
+        self.luna_effort = (try? c.decode(String.self, forKey: .luna_effort)) ?? "low"
+        self.allow_subagent_direct_call = (try? c.decode(Bool.self, forKey: .allow_subagent_direct_call)) ?? false
+        self.domain_revisions = (try? c.decode([String: UInt64].self, forKey: .domain_revisions))
+            ?? ["workflow": 1, "chat": 1, "grants": 1, "artifacts": 1, "commit": 1]
+        self.v31_mode_suggestion = (try? c.decode(String.self, forKey: .v31_mode_suggestion)) ?? ""
     }
 
     static let empty = MobileSyncStateDto(
@@ -551,6 +583,13 @@ struct MobileSlotDto: Codable, Equatable, Identifiable {
     var messages: [MobileChatMessageDto]
     var history_has_more: Bool
     var history_loading: Bool
+    var is_orchestrator: Bool
+    var is_read_only: Bool
+    var supports_session_recovery: Bool
+    var runtime_capabilities_label: String
+    var active_recovery_session_id: String
+    var active_recovery_workflow_id: String
+    var active_recovery_step_id: String
 
     var id: String { slot_id }
 
@@ -579,6 +618,13 @@ struct MobileSlotDto: Codable, Equatable, Identifiable {
         self.messages = (try? c.decode([MobileChatMessageDto].self, forKey: .messages)) ?? []
         self.history_has_more = (try? c.decode(Bool.self, forKey: .history_has_more)) ?? false
         self.history_loading = (try? c.decode(Bool.self, forKey: .history_loading)) ?? false
+        self.is_orchestrator = (try? c.decode(Bool.self, forKey: .is_orchestrator)) ?? false
+        self.is_read_only = (try? c.decode(Bool.self, forKey: .is_read_only)) ?? (self.slot_id.lowercased() != "codex")
+        self.supports_session_recovery = (try? c.decode(Bool.self, forKey: .supports_session_recovery)) ?? false
+        self.runtime_capabilities_label = (try? c.decode(String.self, forKey: .runtime_capabilities_label)) ?? ""
+        self.active_recovery_session_id = (try? c.decode(String.self, forKey: .active_recovery_session_id)) ?? ""
+        self.active_recovery_workflow_id = (try? c.decode(String.self, forKey: .active_recovery_workflow_id)) ?? ""
+        self.active_recovery_step_id = (try? c.decode(String.self, forKey: .active_recovery_step_id)) ?? ""
     }
 }
 
@@ -930,6 +976,236 @@ struct MobileOriginalStepDto: Codable, Equatable, Identifiable {
     }
 }
 
+struct V31PermissionRequestDto: Codable, Equatable, Identifiable {
+    var request_id: String
+    var workflow_id: String
+    var stage_id: String
+    var step_id: String
+    var orchestrator_slot_id: String
+    var orchestrator_agent: String
+    var required_op: String
+    var file_scope: [String]
+    var command_spec: String
+    var gui_required: Bool
+    var ttl_minutes: Int
+    var reason: String
+    var status: String
+    var grant_id: String
+    var created_at_ms: Int64
+    var decided_at_ms: Int64?
+    var id: String { request_id }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.request_id = (try? c.decode(String.self, forKey: .request_id)) ?? ""
+        self.workflow_id = (try? c.decode(String.self, forKey: .workflow_id)) ?? ""
+        self.stage_id = (try? c.decode(String.self, forKey: .stage_id)) ?? ""
+        self.step_id = (try? c.decode(String.self, forKey: .step_id)) ?? ""
+        self.orchestrator_slot_id = (try? c.decode(String.self, forKey: .orchestrator_slot_id)) ?? "carbon_orchestrator"
+        self.orchestrator_agent = (try? c.decode(String.self, forKey: .orchestrator_agent)) ?? ""
+        self.required_op = (try? c.decode(String.self, forKey: .required_op)) ?? "gui_control"
+        self.file_scope = (try? c.decode([String].self, forKey: .file_scope)) ?? []
+        self.command_spec = (try? c.decode(String.self, forKey: .command_spec)) ?? ""
+        self.gui_required = (try? c.decode(Bool.self, forKey: .gui_required)) ?? false
+        self.ttl_minutes = (try? c.decode(Int.self, forKey: .ttl_minutes)) ?? 30
+        self.reason = (try? c.decode(String.self, forKey: .reason)) ?? ""
+        self.status = (try? c.decode(String.self, forKey: .status)) ?? "pending"
+        self.grant_id = (try? c.decode(String.self, forKey: .grant_id)) ?? ""
+        self.created_at_ms = (try? c.decode(Int64.self, forKey: .created_at_ms)) ?? 0
+        self.decided_at_ms = try? c.decodeIfPresent(Int64.self, forKey: .decided_at_ms)
+    }
+}
+
+struct V31GrantDto: Codable, Equatable, Identifiable {
+    var grant_id: String
+    var workflow_id: String
+    var step_id: String
+    var grantee_agent: String
+    var grant_kind: String
+    var allowed_operations: [String]
+    var file_scope: [String]
+    var command_spec: String
+    var expires_at_ms: Int64
+    var status: String
+    var id: String { grant_id }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.grant_id = (try? c.decode(String.self, forKey: .grant_id)) ?? ""
+        self.workflow_id = (try? c.decode(String.self, forKey: .workflow_id)) ?? ""
+        self.step_id = (try? c.decode(String.self, forKey: .step_id)) ?? ""
+        self.grantee_agent = (try? c.decode(String.self, forKey: .grantee_agent)) ?? ""
+        self.grant_kind = (try? c.decode(String.self, forKey: .grant_kind)) ?? ""
+        self.allowed_operations = (try? c.decode([String].self, forKey: .allowed_operations)) ?? []
+        self.file_scope = (try? c.decode([String].self, forKey: .file_scope)) ?? []
+        self.command_spec = (try? c.decode(String.self, forKey: .command_spec)) ?? ""
+        self.expires_at_ms = (try? c.decode(Int64.self, forKey: .expires_at_ms)) ?? 0
+        self.status = (try? c.decode(String.self, forKey: .status)) ?? "expired"
+    }
+}
+
+struct V31RecoverySessionDto: Codable, Equatable, Identifiable {
+    var recovery_session_id: String
+    var workflow_id: String
+    var step_id: String
+    var slot_id: String
+    var orchestrator_agent: String
+    var required_op: String
+    var reason: String
+    var grant_id: String
+    var native_session_id: String
+    var progress_summary: String
+    var artifact_paths: [String]
+    var status: String
+    var returned_summary: String
+    var returned_evidence_id: String
+    var started_at_ms: Int64
+    var finished_at_ms: Int64?
+    var id: String { recovery_session_id }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.recovery_session_id = (try? c.decode(String.self, forKey: .recovery_session_id)) ?? ""
+        self.workflow_id = (try? c.decode(String.self, forKey: .workflow_id)) ?? ""
+        self.step_id = (try? c.decode(String.self, forKey: .step_id)) ?? ""
+        self.slot_id = (try? c.decode(String.self, forKey: .slot_id)) ?? "carbon_orchestrator"
+        self.orchestrator_agent = (try? c.decode(String.self, forKey: .orchestrator_agent)) ?? ""
+        self.required_op = (try? c.decode(String.self, forKey: .required_op)) ?? ""
+        self.reason = (try? c.decode(String.self, forKey: .reason)) ?? ""
+        self.grant_id = (try? c.decode(String.self, forKey: .grant_id)) ?? ""
+        self.native_session_id = (try? c.decode(String.self, forKey: .native_session_id)) ?? ""
+        self.progress_summary = (try? c.decode(String.self, forKey: .progress_summary)) ?? ""
+        self.artifact_paths = (try? c.decode([String].self, forKey: .artifact_paths)) ?? []
+        self.status = (try? c.decode(String.self, forKey: .status)) ?? "unknown"
+        self.returned_summary = (try? c.decode(String.self, forKey: .returned_summary)) ?? ""
+        self.returned_evidence_id = (try? c.decode(String.self, forKey: .returned_evidence_id)) ?? ""
+        self.started_at_ms = (try? c.decode(Int64.self, forKey: .started_at_ms)) ?? 0
+        self.finished_at_ms = try? c.decodeIfPresent(Int64.self, forKey: .finished_at_ms)
+    }
+}
+
+struct V31EvidenceDto: Codable, Equatable, Identifiable {
+    var evidence_id: String
+    var workflow_id: String
+    var step_id: String
+    var agent: String
+    var plan_version: Int
+    var kind: String
+    var title: String
+    var source_digests_count: Int
+    var content_ref: String
+    var created_at_ms: Int64
+    var id: String { evidence_id }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.evidence_id = (try? c.decode(String.self, forKey: .evidence_id)) ?? ""
+        self.workflow_id = (try? c.decode(String.self, forKey: .workflow_id)) ?? ""
+        self.step_id = (try? c.decode(String.self, forKey: .step_id)) ?? ""
+        self.agent = (try? c.decode(String.self, forKey: .agent)) ?? ""
+        self.plan_version = (try? c.decode(Int.self, forKey: .plan_version)) ?? 1
+        self.kind = (try? c.decode(String.self, forKey: .kind)) ?? ""
+        self.title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        self.source_digests_count = (try? c.decode(Int.self, forKey: .source_digests_count)) ?? 0
+        self.content_ref = (try? c.decode(String.self, forKey: .content_ref)) ?? ""
+        self.created_at_ms = (try? c.decode(Int64.self, forKey: .created_at_ms)) ?? 0
+    }
+}
+
+struct V31DefectDto: Codable, Equatable, Identifiable {
+    var workflow_id: String
+    var step_id: String
+    var defect_code: String
+    var path: String
+    var detected_at_sha: String
+    var message: String
+    var id: String { "\(workflow_id):\(step_id):\(defect_code)" }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.workflow_id = (try? c.decode(String.self, forKey: .workflow_id)) ?? ""
+        self.step_id = (try? c.decode(String.self, forKey: .step_id)) ?? ""
+        self.defect_code = (try? c.decode(String.self, forKey: .defect_code)) ?? ""
+        self.path = (try? c.decode(String.self, forKey: .path)) ?? ""
+        self.detected_at_sha = (try? c.decode(String.self, forKey: .detected_at_sha)) ?? ""
+        self.message = (try? c.decode(String.self, forKey: .message)) ?? ""
+    }
+}
+
+struct V31DiffHunkDto: Codable, Equatable, Identifiable {
+    var hunk_id: String
+    var path: String
+    var owner_workflow_id: String
+    var owned_by_task: Bool
+    var selected: Bool
+    var overlapping: Bool
+    var preview: String
+    var id: String { hunk_id }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.hunk_id = (try? c.decode(String.self, forKey: .hunk_id)) ?? ""
+        self.path = (try? c.decode(String.self, forKey: .path)) ?? ""
+        self.owner_workflow_id = (try? c.decode(String.self, forKey: .owner_workflow_id)) ?? ""
+        self.owned_by_task = (try? c.decode(Bool.self, forKey: .owned_by_task)) ?? false
+        self.selected = (try? c.decode(Bool.self, forKey: .selected)) ?? false
+        self.overlapping = (try? c.decode(Bool.self, forKey: .overlapping)) ?? false
+        self.preview = (try? c.decode(String.self, forKey: .preview)) ?? ""
+    }
+}
+
+struct V31CommitCandidateDto: Codable, Equatable {
+    var candidate_id: String
+    var workflow_id: String
+    var plan_version: Int
+    var acceptance_id: String
+    var base_head_sha: String
+    var commit_message: String
+    var model_id: String
+    var effort: String
+    var candidate_digest: String
+    var status: String
+    var last_commit_hash: String
+    var user_staged_paths: [String]
+    var hunks: [V31DiffHunkDto]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.candidate_id = (try? c.decode(String.self, forKey: .candidate_id)) ?? ""
+        self.workflow_id = (try? c.decode(String.self, forKey: .workflow_id)) ?? ""
+        self.plan_version = (try? c.decode(Int.self, forKey: .plan_version)) ?? 1
+        self.acceptance_id = (try? c.decode(String.self, forKey: .acceptance_id)) ?? ""
+        self.base_head_sha = (try? c.decode(String.self, forKey: .base_head_sha)) ?? ""
+        self.commit_message = (try? c.decode(String.self, forKey: .commit_message)) ?? ""
+        self.model_id = (try? c.decode(String.self, forKey: .model_id)) ?? "gpt-6-luna"
+        self.effort = (try? c.decode(String.self, forKey: .effort)) ?? "low"
+        self.candidate_digest = (try? c.decode(String.self, forKey: .candidate_digest)) ?? ""
+        self.status = (try? c.decode(String.self, forKey: .status)) ?? "review_ready"
+        self.last_commit_hash = (try? c.decode(String.self, forKey: .last_commit_hash)) ?? ""
+        self.user_staged_paths = (try? c.decode([String].self, forKey: .user_staged_paths)) ?? []
+        self.hunks = (try? c.decode([V31DiffHunkDto].self, forKey: .hunks)) ?? []
+    }
+}
+
+struct V31FlowcardAnswerDto: Codable, Equatable {
+    var workflow_id: String
+    var step_id: String
+    var kind: String
+    var verdict: String
+    var text: String
+    var created_at_ms: Int64
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.workflow_id = (try? c.decode(String.self, forKey: .workflow_id)) ?? ""
+        self.step_id = (try? c.decode(String.self, forKey: .step_id)) ?? ""
+        self.kind = (try? c.decode(String.self, forKey: .kind)) ?? ""
+        self.verdict = (try? c.decode(String.self, forKey: .verdict)) ?? ""
+        self.text = (try? c.decode(String.self, forKey: .text)) ?? ""
+        self.created_at_ms = (try? c.decode(Int64.self, forKey: .created_at_ms)) ?? 0
+    }
+}
+
 struct MobileWorkflowsDto: Codable, Equatable {
     var control_state: String
     var control_label: String
@@ -971,6 +1247,19 @@ struct MobileWorkflowsDto: Codable, Equatable {
     var vcp_commit_summary: String
     var tasks: [MobileTaskSummaryDto]
     var active_task_steps: [MobileWorkflowStepDto]
+    // V3.1 RC2 fields
+    var v31_business_status_label: String
+    var v31_business_status_tone: String
+    var v31_code_preservation_label: String
+    var v31_plan_version: Int
+    var v31_acceptance_count: Int
+    var v31_grants: [V31GrantDto]
+    var v31_permission_requests: [V31PermissionRequestDto]
+    var v31_recovery_sessions: [V31RecoverySessionDto]
+    var v31_evidence: [V31EvidenceDto]
+    var v31_open_defects: [V31DefectDto]
+    var v31_commit_candidate: V31CommitCandidateDto?
+    var v31_flowcard_answer: V31FlowcardAnswerDto?
 
     init(
         control_state: String,
@@ -1012,7 +1301,19 @@ struct MobileWorkflowsDto: Codable, Equatable {
         can_vcp_commit: Bool,
         vcp_commit_summary: String,
         tasks: [MobileTaskSummaryDto],
-        active_task_steps: [MobileWorkflowStepDto]
+        active_task_steps: [MobileWorkflowStepDto],
+        v31_business_status_label: String = "Chưa chạy",
+        v31_business_status_tone: String = "gray",
+        v31_code_preservation_label: String = "Chưa commit",
+        v31_plan_version: Int = 1,
+        v31_acceptance_count: Int = 0,
+        v31_grants: [V31GrantDto] = [],
+        v31_permission_requests: [V31PermissionRequestDto] = [],
+        v31_recovery_sessions: [V31RecoverySessionDto] = [],
+        v31_evidence: [V31EvidenceDto] = [],
+        v31_open_defects: [V31DefectDto] = [],
+        v31_commit_candidate: V31CommitCandidateDto? = nil,
+        v31_flowcard_answer: V31FlowcardAnswerDto? = nil
     ) {
         self.control_state = control_state
         self.control_label = control_label
@@ -1054,6 +1355,18 @@ struct MobileWorkflowsDto: Codable, Equatable {
         self.vcp_commit_summary = vcp_commit_summary
         self.tasks = tasks
         self.active_task_steps = active_task_steps
+        self.v31_business_status_label = v31_business_status_label
+        self.v31_business_status_tone = v31_business_status_tone
+        self.v31_code_preservation_label = v31_code_preservation_label
+        self.v31_plan_version = v31_plan_version
+        self.v31_acceptance_count = v31_acceptance_count
+        self.v31_grants = v31_grants
+        self.v31_permission_requests = v31_permission_requests
+        self.v31_recovery_sessions = v31_recovery_sessions
+        self.v31_evidence = v31_evidence
+        self.v31_open_defects = v31_open_defects
+        self.v31_commit_candidate = v31_commit_candidate
+        self.v31_flowcard_answer = v31_flowcard_answer
     }
 
     init(from decoder: Decoder) throws {
@@ -1100,6 +1413,18 @@ struct MobileWorkflowsDto: Codable, Equatable {
         self.vcp_commit_summary = (try? c.decode(String.self, forKey: .vcp_commit_summary)) ?? ""
         self.tasks = (try? c.decode([MobileTaskSummaryDto].self, forKey: .tasks)) ?? []
         self.active_task_steps = (try? c.decode([MobileWorkflowStepDto].self, forKey: .active_task_steps)) ?? []
+        self.v31_business_status_label = (try? c.decode(String.self, forKey: .v31_business_status_label)) ?? "Chưa chạy"
+        self.v31_business_status_tone = (try? c.decode(String.self, forKey: .v31_business_status_tone)) ?? "gray"
+        self.v31_code_preservation_label = (try? c.decode(String.self, forKey: .v31_code_preservation_label)) ?? "Chưa commit"
+        self.v31_plan_version = (try? c.decode(Int.self, forKey: .v31_plan_version)) ?? 1
+        self.v31_acceptance_count = (try? c.decode(Int.self, forKey: .v31_acceptance_count)) ?? 0
+        self.v31_grants = (try? c.decode([V31GrantDto].self, forKey: .v31_grants)) ?? []
+        self.v31_permission_requests = (try? c.decode([V31PermissionRequestDto].self, forKey: .v31_permission_requests)) ?? []
+        self.v31_recovery_sessions = (try? c.decode([V31RecoverySessionDto].self, forKey: .v31_recovery_sessions)) ?? []
+        self.v31_evidence = (try? c.decode([V31EvidenceDto].self, forKey: .v31_evidence)) ?? []
+        self.v31_open_defects = (try? c.decode([V31DefectDto].self, forKey: .v31_open_defects)) ?? []
+        self.v31_commit_candidate = try? c.decodeIfPresent(V31CommitCandidateDto.self, forKey: .v31_commit_candidate)
+        self.v31_flowcard_answer = try? c.decodeIfPresent(V31FlowcardAnswerDto.self, forKey: .v31_flowcard_answer)
     }
 
     static let empty = MobileWorkflowsDto(

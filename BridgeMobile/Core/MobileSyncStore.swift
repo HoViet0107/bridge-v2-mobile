@@ -19,27 +19,17 @@ final class MobileSyncStore: ObservableObject {
 
     // Navigation & UI Selection
     @Published var selectedTab: Int = 0                 // 0: Tương tác, 1: Quy trình, 2: Đặc vụ, 3: Thành phẩm, 4: Cài đặt
-    @Published var selectedChannel: String = "group" {  // "group" | "codex" | "hydrogen" | "neon" | "carbon" | "flexible" | "agent6"
-        didSet {
-            if selectedChannel != "group" && callSubagentMode {
-                callSubagentMode = false
-            }
-        }
-    }
+    @Published var selectedChannel: String = "group" // "group" | "codex" | "hydrogen" | "neon" | "carbon" | "flexible" | "agent6"
     @Published var selectedAgentSlotId: String = "neon"
-    @Published var askCodexForPlan: Bool = false {
-        didSet {
-            if askCodexForPlan && callSubagentMode {
-                callSubagentMode = false
-            }
-        }
-    }
-    @Published var callSubagentMode: Bool = false {
-        didSet {
-            if callSubagentMode && askCodexForPlan {
-                askCodexForPlan = false
-            }
-        }
+    // V3.1 Decision 2.1: Default chat mode is always "exchange" (Trao đổi); direct subagent call removed.
+    @Published var chatMode: String = "exchange"
+    @Published var askCodexForPlan: Bool = false
+    @Published var viewedWorkflowId: String = ""
+    @Published var revisionConflictMessage: String = ""
+
+    func resetConversationToExchangeMode() {
+        chatMode = "exchange"
+        askCodexForPlan = false
     }
     @Published var showPairingSheet: Bool = false
     @Published var showProjectSelectorSheet: Bool = false
@@ -73,6 +63,8 @@ final class MobileSyncStore: ObservableObject {
 
     // Per-Channel Draft Preservation (Never leaks drafts across channels!)
     private var draftsByChannel: [String: String] = [:]
+    // Preserved idempotent command IDs across lost-ACK / network retries
+    private var pendingRetryActionIds: [String: String] = [:]
 
     // WebSocket + 60fps Frame Coalescing + Exponential Backoff + Network Path Monitor Internals
     private var wsTask: URLSessionWebSocketTask?
@@ -646,9 +638,10 @@ final class MobileSyncStore: ObservableObject {
     private func handleIncomingEnvelope(_ env: SyncEnvelopeDto) {
         let incomingBoot = env.server_boot_id ?? env.state?.server_boot_id ?? ""
         let bootChanged = !incomingBoot.isEmpty && !serverBootId.isEmpty && incomingBoot != serverBootId
-        let shouldForce = (env.full_resync == true)
-            || bootChanged
-            || (env.seq_id < lastSeqId && env.state != nil)
+        let shouldForce = (env.full_resync == true) || bootChanged
+        if !shouldForce && env.seq_id <= lastSeqId && env.seq_id != 0 {
+            return
+        }
 
         let baselineSeq: UInt64 = shouldForce ? 0 : lastSeqId
         if let events = env.events, !events.isEmpty {
@@ -697,7 +690,7 @@ final class MobileSyncStore: ObservableObject {
         let resolvedBoot = (incomingBootId?.isEmpty == false) ? incomingBootId! : newState.server_boot_id
         let bootChanged = !resolvedBoot.isEmpty && !self.serverBootId.isEmpty && resolvedBoot != self.serverBootId
 
-        if forceAccept || bootChanged {
+        if bootChanged {
             resetSeqTrackingForFreshBoot(newBootId: resolvedBoot.isEmpty ? nil : resolvedBoot)
         } else if !resolvedBoot.isEmpty && self.serverBootId.isEmpty {
             self.serverBootId = resolvedBoot
@@ -708,16 +701,25 @@ final class MobileSyncStore: ObservableObject {
             }
         }
 
-        if !forceAccept && !bootChanged {
-            guard seqId >= pendingCoalescedSeq && seqId >= lastSeqId else { return false }
+        let targetSeq = max(seqId, newState.seq_id)
+        // V3.1 RC2 stale-overwrite protection: NEVER let an older snapshot overwrite a newer one,
+        // even when `forceAccept == true` (only a real `serverBootId` change resets sequence tracking!).
+        if !bootChanged {
+            if targetSeq < self.lastSeqId || (!forceAccept && (targetSeq < pendingCoalescedSeq || seqId < lastSeqId)) {
+                return false
+            }
+            for (dom, curRev) in self.state.domain_revisions {
+                if let incomingRev = newState.domain_revisions[dom], incomingRev < curRev {
+                    return false
+                }
+            }
         }
 
-        let targetSeq = max(seqId, newState.seq_id)
         pendingCoalescedState = newState
-        pendingCoalescedSeq = targetSeq
+        pendingCoalescedSeq = max(pendingCoalescedSeq, targetSeq)
 
         if forceAccept || bootChanged {
-            // Apply immediately on `@MainActor` so Read-Your-Writes (e.g. Approve Plan -> switch to Tab 1) sees the new Task in 0ms!
+            // Apply immediately on `@MainActor` for monotonic Read-Your-Writes (e.g. Approve Plan -> switch tab)
             self.state = newState
             self.lastSeqId = max(self.lastSeqId, targetSeq)
             self.pendingCoalescedState = nil
@@ -780,10 +782,32 @@ final class MobileSyncStore: ObservableObject {
         }
         guard !busyActionKeys.contains(busyKey) else { return }
 
-        // Latch `< 16ms` busy state immediately on `@MainActor` + request ~30s iOS background execution window
-        // so locking the iPhone screen right after tapping Send/Approve still completes the HTTP command!
+        // Latch `< 16ms` busy state immediately on `@MainActor` + preserve `client_action_id` across lost-ACK retries
         busyActionKeys.insert(busyKey)
-        let actionId = UUID().uuidString
+        let actionId = pendingRetryActionIds[busyKey] ?? UUID().uuidString
+        pendingRetryActionIds[busyKey] = actionId
+
+        let v31Domain: String = {
+            if case .string(let d)? = payload["domain"], !d.isEmpty { return d }
+            switch action {
+            case "send_message": return "chat"
+            case "vcp_local_commit", "v31_prepare_commit_candidate", "v31_select_candidate_hunks",
+                 "v31_create_commit_candidate", "v31_approve_commit_candidate", "v31_execute_luna_commit",
+                 "v31_reconcile_commit": return "commit"
+            case "decide_scope_expansion", "approve_task_write", "request_write_approval",
+                 "request_scope_expansion", "reconcile_ownership", "v31_grant_decision",
+                 "v31_revoke_grant", "v31_reconcile_lock", "decide_approval": return "grants"
+            case "sync_bridge_docs", "ensure_bridge_gitignore": return "artifacts"
+            default: return "workflow"
+            }
+        }()
+        let isReadOnly = [
+            "read_artifact_detail", "list_workspace_files", "v31_ask_codex_step",
+            "v31_recheck_step", "v31_analyze_rca", "v31_reconcile_commit",
+            "v31_set_device_view", "test_mobile_push"
+        ].contains(action)
+        let expectedRev: UInt64? = isReadOnly ? nil : state.domain_revisions[v31Domain]
+
         var bgTaskId: UIBackgroundTaskIdentifier = .invalid
         bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "BridgeCommand-\(action)") {
             if bgTaskId != .invalid {
@@ -809,7 +833,13 @@ final class MobileSyncStore: ObservableObject {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue("Bearer \(ep.token)", forHTTPHeaderField: "Authorization")
 
-            let cmd = CommandRequestDto(client_action_id: actionId, action: action, payload: payload)
+            let cmd = CommandRequestDto(
+                client_action_id: actionId,
+                action: action,
+                payload: payload,
+                domain: isReadOnly ? nil : v31Domain,
+                expected_revision: expectedRev
+            )
             req.httpBody = try? JSONEncoder().encode(cmd)
 
             do {
@@ -817,7 +847,9 @@ final class MobileSyncStore: ObservableObject {
                 let (data, resp) = try await self.urlSession.data(for: req)
                 let latency = max(1, Int(Date().timeIntervalSince(t0) * 1000))
                 if Task.isCancelled { return }
-                if let http = resp as? HTTPURLResponse, http.statusCode == 401 {
+                let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? 200
+                if statusCode == 401 {
+                    self.pendingRetryActionIds.removeValue(forKey: busyKey)
                     self.unpairLocalDevice()
                     self.showToast("Thiết bị đã bị thu hồi quyền truy cập từ PC.", tone: "red")
                     return
@@ -826,7 +858,28 @@ final class MobileSyncStore: ObservableObject {
                     try JSONDecoder().decode(CommandResponseDto.self, from: data)
                 }.value
 
+                // Terminal server response arrived -> clear retry key
+                self.pendingRetryActionIds.removeValue(forKey: busyKey)
+
+                if statusCode == 409 || decoded.data?["code"] == .string("REVISION_CONFLICT") || decoded.data?["error_code"] == .string("REVISION_CONFLICT") {
+                    if let updatedState = decoded.state {
+                        _ = self.enqueueCoalescedState(
+                            updatedState,
+                            seqId: decoded.seq_id ?? updatedState.seq_id,
+                            serverBootId: decoded.server_boot_id ?? updatedState.server_boot_id,
+                            forceAccept: true
+                        )
+                    }
+                    let msg = decoded.error ?? decoded.message ?? "Xung đột phiên bản dữ liệu — vui lòng tải lại trước khi thao tác tiếp."
+                    self.revisionConflictMessage = msg
+                    Haptics.notifyWarning()
+                    self.showToast(msg, tone: "amber")
+                    onError?(msg)
+                    return
+                }
+
                 if decoded.ok {
+                    self.revisionConflictMessage = ""
                     if let updatedState = decoded.state {
                         let accepted = self.enqueueCoalescedState(
                             updatedState,
@@ -1093,20 +1146,36 @@ final class MobileSyncStore: ObservableObject {
         }
     }
 
-    /// Navigation-only helper to focus and scroll a specific Workflow step into view (used by notifications & "Mở bước").
+    /// Navigation-only helper to focus a specific Workflow step locally (V3.1: never mutates PC active task selection).
     func navigateToWorkflowStep(_ taskId: String) {
         let trimmed = taskId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         pendingFocusTaskId = trimmed
         pendingFocusTaskSeq &+= 1
+        viewedWorkflowId = trimmed
         selectedTab = 1
-        if state.workflows.active_task_id != trimmed {
-            dispatchCommand(
-                busyKey: "focus_task_\(trimmed)",
-                action: "select_task",
-                payload: ["task_id": .string(trimmed)]
-            )
-        }
+    }
+
+    /// Navigation-only helper to jump from a Flowcard to the dedicated Orchestrator read-only channel history.
+    func navigateToOrchestratorHistory(slotId: String) {
+        let clean = slotId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let target = clean.isEmpty ? "carbon_orchestrator" : clean
+        selectedChannel = target
+        selectedTab = 0
+    }
+
+    /// Approves or denies a structured Flowcard permission request with optimistic revision check.
+    func decideV31PermissionRequest(requestId: String, decision: String, ttlMinutes: Int = 30) {
+        dispatchCommand(
+            busyKey: "v31_perm_\(requestId)",
+            action: "v31_decide_permission_request",
+            payload: [
+                "domain": .string("grants"),
+                "request_id": .string(requestId),
+                "decision": .string(decision),
+                "ttl_minutes": .int(ttlMinutes)
+            ]
+        )
     }
 
     /// Navigation-only helper to focus and scroll a specific Plan Card (`plan_uid`) into view.

@@ -74,13 +74,8 @@ struct WorkflowsView: View {
 
     private func openWorkflow(_ taskId: String) {
         BridgeTheme.tapLight()
-        if wf.active_task_id != taskId {
-            store.dispatchCommand(
-                busyKey: "sel_task_\(taskId)",
-                action: "select_task",
-                payload: ["task_id": .string(taskId)]
-            )
-        }
+        // V3.1: Viewing a workflow on Mobile MUST NOT override the PC's executing task!
+        store.viewedWorkflowId = taskId
         if navPath != [taskId] {
             navPath = [taskId]
         }
@@ -339,6 +334,8 @@ struct WorkflowDetailTimelineView: View {
     @State private var showCancelConfirm: Bool = false
     @State private var showStepsInspectorDrawer: Bool = false
     @State private var pendingBannerConfirmAction: MobileBannerActionDto? = nil
+    @State private var v31AskQuestion: String = ""
+    @State private var v31GrantTtlMinutes: Int = 30
 
     private var wf: MobileWorkflowsDto { store.state.workflows }
     private var isSyncedActiveTask: Bool { wf.active_task_id == taskId }
@@ -349,8 +346,8 @@ struct WorkflowDetailTimelineView: View {
 
     var body: some View {
         let wp = BridgeTheme.workStatusPalette(
-            state: taskSummary?.state ?? wf.control_state,
-            userAccepted: wf.user_accepted
+            state: isSyncedActiveTask ? wf.control_state : (taskSummary?.state ?? ""),
+            userAccepted: isSyncedActiveTask ? wf.user_accepted : (taskSummary?.user_accepted ?? false)
         )
 
         VStack(spacing: 0) {
@@ -376,7 +373,9 @@ struct WorkflowDetailTimelineView: View {
                     Text(taskId)
                         .font(.system(size: 14, weight: .bold, design: .monospaced))
                         .foregroundColor(BridgeTheme.textPrimary)
-                    Text(wf.active_task_title.isEmpty ? (taskSummary?.title ?? "Chi tiết quy trình") : wf.active_task_title)
+                    Text(isSyncedActiveTask
+                        ? (wf.active_task_title.isEmpty ? (taskSummary?.title ?? "Chi tiết quy trình") : wf.active_task_title)
+                        : (taskSummary?.title ?? "Chi tiết quy trình"))
                         .font(.system(size: 11.5))
                         .foregroundColor(BridgeTheme.textSecondary)
                         .lineLimit(1)
@@ -384,7 +383,9 @@ struct WorkflowDetailTimelineView: View {
 
                 Spacer(minLength: 4)
 
-                Text(wf.active_task_state_label.isEmpty ? (taskSummary?.state_label ?? "Đang xử lý") : wf.active_task_state_label)
+                Text(isSyncedActiveTask
+                    ? (wf.active_task_state_label.isEmpty ? (taskSummary?.state_label ?? "Đang xử lý") : wf.active_task_state_label)
+                    : (taskSummary?.state_label ?? "Chỉ đọc"))
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(wp.fg)
                     .padding(.horizontal, 8)
@@ -400,22 +401,120 @@ struct WorkflowDetailTimelineView: View {
             }
 
             if !isSyncedActiveTask {
-                BridgeCard(background: BridgeTheme.bgSurface) {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("Đang đồng bộ chi tiết quy trình \(taskId) từ Bridge PC...")
-                            .font(.system(size: 13))
-                            .foregroundColor(BridgeTheme.textSecondary)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let summary = taskSummary {
+                            BridgeCard(background: BridgeTheme.bgSurface) {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "info.circle.fill")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundColor(BridgeTheme.primaryBlue)
+                                        Text("Chế độ xem chỉ đọc (V3.1)")
+                                            .font(.system(size: 12.5, weight: .bold))
+                                            .foregroundColor(BridgeTheme.primaryBlue)
+                                    }
+
+                                    Text("Điện thoại đang xem cục bộ quy trình \(summary.task_id) mà không thay đổi quy trình đang chạy trên Bridge PC.")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(BridgeTheme.textSecondary)
+
+                                    Divider()
+
+                                    Text(summary.title.isEmpty ? summary.task_id : summary.title)
+                                        .font(.system(size: 15, weight: .bold))
+                                        .foregroundColor(BridgeTheme.textPrimary)
+
+                                    if !summary.objective.isEmpty {
+                                        Text(summary.objective)
+                                            .font(.system(size: 13))
+                                            .foregroundColor(BridgeTheme.textSecondary)
+                                    }
+
+                                    HStack(spacing: 12) {
+                                        Label("\(summary.completed_steps)/\(summary.total_steps) bước", systemImage: "checklist")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundColor(BridgeTheme.textPrimary)
+                                        if !summary.executor_slot.isEmpty {
+                                            Label(summary.executor_slot, systemImage: "person.fill")
+                                                .font(.system(size: 12))
+                                                .foregroundColor(BridgeTheme.textSecondary)
+                                        }
+                                        if !summary.updated_at.isEmpty {
+                                            Text(summary.updated_at)
+                                                .font(.system(size: 11))
+                                                .foregroundColor(BridgeTheme.textMuted)
+                                        }
+                                    }
+
+                                    if !summary.blocker_reason.isEmpty {
+                                        HStack(alignment: .top, spacing: 8) {
+                                            Image(systemName: "exclamationmark.triangle.fill")
+                                                .font(.system(size: 13))
+                                                .foregroundColor(BridgeTheme.amber)
+                                            Text(summary.blocker_reason)
+                                                .font(.system(size: 12))
+                                                .foregroundColor(BridgeTheme.amber)
+                                        }
+                                        .padding(10)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(RoundedRectangle(cornerRadius: 8).fill(BridgeTheme.amberSoft))
+                                    }
+
+                                    if !summary.target_paths.isEmpty {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text("Phạm vi tệp (\(summary.target_paths.count))")
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .foregroundColor(BridgeTheme.textSecondary)
+                                            ForEach(summary.target_paths.prefix(8), id: \.self) { path in
+                                                Text(path)
+                                                    .font(.system(size: 11, design: .monospaced))
+                                                    .foregroundColor(BridgeTheme.textPrimary)
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            BridgeEmptyStateCard(
+                                icon: "doc.text.magnifyingglass",
+                                title: "Không tìm thấy chi tiết cục bộ cho \(taskId)",
+                                message: "Kéo để làm mới dữ liệu hoặc mở quy trình đang hoạt động trên Bridge PC."
+                            )
+                        }
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
+                    .padding(14)
                 }
-                .padding(14)
-                Spacer()
+                .background(BridgeTheme.bgCanvas)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
+                            if !store.revisionConflictMessage.isEmpty {
+                                BridgeCard(background: BridgeTheme.amberSoft, borderColor: BridgeTheme.amberBorder) {
+                                    HStack(alignment: .top, spacing: 10) {
+                                        Image(systemName: "exclamationmark.triangle.fill")
+                                            .foregroundColor(BridgeTheme.amber)
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            Text("Xung đột phiên bản đồng bộ (409)")
+                                                .font(.system(size: 12.5, weight: .bold))
+                                                .foregroundColor(BridgeTheme.amber)
+                                            Text(store.revisionConflictMessage)
+                                                .font(.system(size: 11.5))
+                                                .foregroundColor(BridgeTheme.textPrimary)
+                                            Button("Đồng bộ lại") {
+                                                BridgeTheme.tapLight()
+                                                store.revisionConflictMessage = ""
+                                                Task { await store.forceFullRefresh() }
+                                            }
+                                            .font(.system(size: 11.5, weight: .bold))
+                                            .foregroundColor(BridgeTheme.primaryBlue)
+                                        }
+                                    }
+                                }
+                            }
+
                             // 1. Separated Execution Mode & Control Deck (Fixes A07 crowded controls!)
                             controlDeckCard(proxy: proxy)
 
@@ -426,6 +525,9 @@ struct WorkflowDetailTimelineView: View {
 
                             // 3. Summary & 4-Bucket Counters
                             summaryProgressCard
+
+                            // 3B. V3.1 RC2 Flowcard Hardening, Orchestrator Recovery, Grants/TTL & Luna-Low Commit Candidate
+                            v31ControlDeckCard
 
                             // 4. Vertical Original Step Timeline (06 / 07A / 07B)
                             VStack(alignment: .leading, spacing: 10) {
@@ -838,6 +940,459 @@ struct WorkflowDetailTimelineView: View {
     }
 
     @ViewBuilder
+    private var v31ControlDeckCard: some View {
+        BridgeCard(background: BridgeTheme.bgSurface) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("V3.1 · Kiểm soát, Phục hồi & Commit")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(BridgeTheme.textPrimary)
+                    Spacer()
+                    Text(wf.v31_business_status_label)
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundColor(BridgeTheme.primaryBlue)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(BridgeTheme.primaryBlueSoft))
+                }
+
+                HStack {
+                    Text("Kế hoạch v\(wf.v31_plan_version) · Nghiệm thu: \(wf.v31_acceptance_count)")
+                        .font(.system(size: 11))
+                        .foregroundColor(BridgeTheme.textMuted)
+                    Spacer()
+                    Text(wf.v31_code_preservation_label)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(BridgeTheme.primaryBlue)
+                }
+
+                Divider()
+
+                // 1. Read-only Ask Codex + Recheck + RCA
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Hỏi Codex (chỉ đọc) · Kiểm tra lại · RCA")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(BridgeTheme.textPrimary)
+                    HStack(spacing: 6) {
+                        TextField("Hỏi về bước hiện tại...", text: $v31AskQuestion)
+                            .font(.system(size: 12))
+                            .textFieldStyle(.roundedBorder)
+                        Button("Hỏi") {
+                            let q = v31AskQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !q.isEmpty else { return }
+                            v31AskQuestion = ""
+                            store.dispatchCommand(
+                                busyKey: "v31_ask_\(wf.active_task_id)",
+                                action: "v31_ask_codex_step",
+                                payload: [
+                                    "workflow_id": .string(wf.active_task_id),
+                                    "step_id": .string("step-active"),
+                                    "question": .string(q)
+                                ]
+                            )
+                        }
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(BridgeTheme.primaryBlue)
+                    }
+                    HStack(spacing: 8) {
+                        Button("Kiểm tra lại Flowcard") {
+                            store.dispatchCommand(
+                                busyKey: "v31_recheck_\(wf.active_task_id)",
+                                action: "v31_recheck_step",
+                                payload: [
+                                    "workflow_id": .string(wf.active_task_id),
+                                    "step_id": .string("step-active")
+                                ]
+                            )
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(BridgeTheme.primaryBlue)
+
+                        Button("Phân tích nguyên nhân (RCA)") {
+                            store.dispatchCommand(
+                                busyKey: "v31_rca_\(wf.active_task_id)",
+                                action: "v31_analyze_rca",
+                                payload: [
+                                    "workflow_id": .string(wf.active_task_id),
+                                    "step_id": .string("step-active")
+                                ]
+                            )
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(BridgeTheme.amber)
+                    }
+                    if let ans = wf.v31_flowcard_answer, !ans.text.isEmpty {
+                        Text(ans.text)
+                            .font(.system(size: 11.5))
+                            .foregroundColor(BridgeTheme.textSecondary)
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(BridgeTheme.bgSubtle))
+                    }
+                    ForEach(wf.v31_open_defects) { d in
+                        Text("\(d.defect_code) · \(d.path): \(d.message)")
+                            .font(.system(size: 11))
+                            .foregroundColor(BridgeTheme.amber)
+                            .padding(6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(BridgeTheme.amberSoft))
+                    }
+                }
+
+                Divider()
+
+                // 2. Grants / TTL / Revoke + Lock Reconcile
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Quyền phiên & Thời hạn (TTL)")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(BridgeTheme.textPrimary)
+                        Spacer()
+                        Picker("TTL", selection: $v31GrantTtlMinutes) {
+                            Text("15p").tag(15)
+                            Text("30p").tag(30)
+                            Text("60p").tag(60)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 120)
+                    }
+                    HStack(spacing: 8) {
+                        Button("Cấp GUI (\(v31GrantTtlMinutes)p)") {
+                            store.dispatchCommand(
+                                busyKey: "v31_grant_gui",
+                                action: "v31_grant_decision",
+                                payload: [
+                                    "workflow_id": .string(wf.active_task_id),
+                                    "step_id": .string("step-active"),
+                                    "grantee_agent": .string("Carbon Orchestrator"),
+                                    "decision": .string("approve"),
+                                    "ttl_minutes": .int(v31GrantTtlMinutes),
+                                    "allowed_operations": .array([.string("gui_control")])
+                                ]
+                            )
+                        }
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(BridgeTheme.emerald)
+
+                        Button("Từ chối") {
+                            store.dispatchCommand(
+                                busyKey: "v31_grant_deny",
+                                action: "v31_grant_decision",
+                                payload: [
+                                    "workflow_id": .string(wf.active_task_id),
+                                    "step_id": .string("step-active"),
+                                    "decision": .string("deny")
+                                ]
+                            )
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(BridgeTheme.dangerRed)
+
+                        Button("Nhả khóa treo") {
+                            store.dispatchCommand(
+                                busyKey: "v31_reconcile_lock",
+                                action: "v31_reconcile_lock",
+                                payload: ["confirmed_stopped": .bool(true)]
+                            )
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(BridgeTheme.textSecondary)
+                    }
+                    ForEach(wf.v31_grants) { g in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(g.grantee_agent) · \(g.grant_id)")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(BridgeTheme.textPrimary)
+                                Text("\(g.allowed_operations.joined(separator: ", ")) · \(g.status.uppercased())")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(g.status == "active" ? BridgeTheme.emerald : (g.status == "revoked" ? BridgeTheme.dangerRed : BridgeTheme.amber))
+                            }
+                            Spacer()
+                            if g.status == "active" {
+                                Button("Thu hồi") {
+                                    store.dispatchCommand(
+                                        busyKey: "v31_rev_\(g.grant_id)",
+                                        action: "v31_revoke_grant",
+                                        payload: ["grant_id": .string(g.grant_id)]
+                                    )
+                                }
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(BridgeTheme.dangerRed)
+                            }
+                        }
+                        .padding(8)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(BridgeTheme.bgSubtle))
+                    }
+                }
+
+                Divider()
+
+                // 3. Orchestrator Recovery Sessions
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Phục hồi Orchestrator (Neon / Carbon)")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(BridgeTheme.textPrimary)
+                    HStack(spacing: 10) {
+                        Button("Carbon Orchestrator") {
+                            store.dispatchCommand(
+                                busyKey: "v31_orch_carbon",
+                                action: "v31_start_orchestrator_recovery",
+                                payload: [
+                                    "workflow_id": .string(wf.active_task_id),
+                                    "step_id": .string("step-active"),
+                                    "orchestrator_agent": .string("Carbon Orchestrator"),
+                                    "required_op": .string("gui_control")
+                                ]
+                            )
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(BridgeTheme.primaryBlue)
+
+                        Button("Neon Orchestrator") {
+                            store.dispatchCommand(
+                                busyKey: "v31_orch_neon",
+                                action: "v31_start_orchestrator_recovery",
+                                payload: [
+                                    "workflow_id": .string(wf.active_task_id),
+                                    "step_id": .string("step-active"),
+                                    "orchestrator_agent": .string("Neon Orchestrator"),
+                                    "required_op": .string("gui_control")
+                                ]
+                            )
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(BridgeTheme.primaryBlue)
+                    }
+                    if !wf.v31_permission_requests.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Yêu cầu cấp quyền tại Flowcard")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundColor(BridgeTheme.amber)
+                            ForEach(wf.v31_permission_requests) { pr in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack {
+                                        Text("\(pr.orchestrator_agent) · TTL \(pr.ttl_minutes)p")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(BridgeTheme.textPrimary)
+                                        Spacer()
+                                        Text(pr.status == "approved" ? "Đã duyệt" : (pr.status == "denied" ? "Đã từ chối" : "Chờ duyệt"))
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundColor(pr.status == "approved" ? BridgeTheme.emerald : (pr.status == "denied" ? BridgeTheme.dangerRed : BridgeTheme.amber))
+                                    }
+                                    Text("Tệp: \(pr.file_scope.isEmpty ? "(theo bước)" : pr.file_scope.joined(separator: ", "))")
+                                        .font(.system(size: 10.5))
+                                        .foregroundColor(BridgeTheme.textSecondary)
+                                    if !pr.command_spec.isEmpty {
+                                        Text("Lệnh: \(pr.command_spec)")
+                                            .font(.system(size: 10.5, design: .monospaced))
+                                            .foregroundColor(BridgeTheme.textSecondary)
+                                    }
+                                    Text("\(pr.gui_required ? "Cần quyền GUI" : "Không cần GUI") · \(pr.reason)")
+                                        .font(.system(size: 10))
+                                        .foregroundColor(BridgeTheme.textMuted)
+                                    if pr.status == "pending" {
+                                        HStack(spacing: 10) {
+                                            Button("Duyệt 30p") {
+                                                store.decideV31PermissionRequest(requestId: pr.request_id, decision: "approve", ttlMinutes: 30)
+                                            }
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(BridgeTheme.primaryBlue)
+                                            Button("60p") {
+                                                store.decideV31PermissionRequest(requestId: pr.request_id, decision: "approve", ttlMinutes: 60)
+                                            }
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundColor(BridgeTheme.primaryBlue)
+                                            Button("Từ chối") {
+                                                store.decideV31PermissionRequest(requestId: pr.request_id, decision: "deny", ttlMinutes: pr.ttl_minutes)
+                                            }
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundColor(BridgeTheme.dangerRed)
+                                        }
+                                    }
+                                }
+                                .padding(7)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 7).fill(BridgeTheme.amberSoft))
+                            }
+                        }
+                    }
+
+                    ForEach(wf.v31_recovery_sessions) { rs in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text("\(rs.orchestrator_agent) · \(rs.status)")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(BridgeTheme.textPrimary)
+                                Spacer()
+                                if !rs.artifact_paths.isEmpty {
+                                    Text("\(rs.artifact_paths.count) tệp")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundColor(BridgeTheme.emerald)
+                                }
+                            }
+                            if !rs.native_session_id.isEmpty {
+                                Text("Phiên: \(rs.native_session_id)")
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundColor(BridgeTheme.textMuted)
+                            }
+                            if !rs.progress_summary.isEmpty {
+                                Text(rs.progress_summary)
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(Color(red: 15 / 255, green: 118 / 255, blue: 110 / 255))
+                            }
+                            if !rs.returned_summary.isEmpty {
+                                Text("\(rs.returned_summary) \(rs.returned_evidence_id.isEmpty ? "" : "(\(rs.returned_evidence_id))")")
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(BridgeTheme.textSecondary)
+                            }
+                            Button("Mở lịch sử Orchestrator") {
+                                store.navigateToOrchestratorHistory(slotId: rs.slot_id)
+                            }
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(Color(red: 15 / 255, green: 118 / 255, blue: 110 / 255))
+                        }
+                        .padding(7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(BridgeTheme.bgSubtle))
+                    }
+                }
+
+                Divider()
+
+                // 4. Evidence Ledger
+                if !wf.v31_evidence.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Bằng chứng sổ cái (\(wf.v31_evidence.count))")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(BridgeTheme.textPrimary)
+                        ForEach(wf.v31_evidence.prefix(5)) { ev in
+                            Text("\(ev.evidence_id) · \(ev.title) (\(ev.source_digests_count) SHA-256)")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(BridgeTheme.textSecondary)
+                        }
+                    }
+                    Divider()
+                }
+
+                // 5. Commit Candidate via Codex Luna – Low
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Commit Candidate · Codex Luna – Low")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(BridgeTheme.primaryBlue)
+                    Button("Phân tích diff & Tạo Candidate") {
+                        store.dispatchCommand(
+                            busyKey: "v31_prep_commit",
+                            action: "v31_prepare_commit_candidate",
+                            payload: [
+                                "task_id": .string(wf.active_task_id),
+                                "luna_available": .bool(true)
+                            ]
+                        )
+                    }
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundColor(BridgeTheme.primaryBlue)
+
+                    if let cand = wf.v31_commit_candidate {
+                        Text("\(cand.candidate_id) · \(cand.model_id)/\(cand.effort) · \(cand.status)")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(BridgeTheme.textPrimary)
+                        if !cand.user_staged_paths.isEmpty {
+                            Text("USER_STAGED_INDEX_PRESENT: bảo vệ \(cand.user_staged_paths.count) tệp staged riêng.")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(BridgeTheme.amber)
+                        }
+                        ForEach(cand.hunks) { hk in
+                            HStack {
+                                Button {
+                                    guard hk.owned_by_task else { return }
+                                    let nextIds = cand.hunks
+                                        .filter { $0.owned_by_task }
+                                        .filter { $0.hunk_id == hk.hunk_id ? !$0.selected : $0.selected }
+                                        .map { JSONValue.string($0.hunk_id) }
+                                    store.dispatchCommand(
+                                        busyKey: "v31_hunk_\(hk.hunk_id)",
+                                        action: "v31_select_candidate_hunks",
+                                        payload: [
+                                            "task_id": .string(wf.active_task_id),
+                                            "selected_hunk_ids": .array(nextIds),
+                                            "luna_available": .bool(true)
+                                        ]
+                                    )
+                                } label: {
+                                    Image(systemName: hk.selected ? "checkmark.square.fill" : (hk.owned_by_task ? "square" : "lock.fill"))
+                                        .foregroundColor(hk.owned_by_task ? BridgeTheme.primaryBlue : BridgeTheme.textMuted)
+                                }
+                                .buttonStyle(.plain)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("\(hk.hunk_id) · \(hk.path)")
+                                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                        .foregroundColor(hk.owned_by_task ? BridgeTheme.textPrimary : BridgeTheme.textMuted)
+                                    Text(hk.owned_by_task ? "Của task này" : "Khóa (task khác / riêng)")
+                                        .font(.system(size: 9.5))
+                                        .foregroundColor(hk.owned_by_task ? BridgeTheme.primaryBlue : BridgeTheme.amber)
+                                }
+                                Spacer()
+                            }
+                        }
+                        HStack(spacing: 10) {
+                            if cand.status == "review_ready" {
+                                Button("Phê duyệt Candidate") {
+                                    store.dispatchCommand(
+                                        busyKey: "v31_app_commit",
+                                        action: "v31_approve_commit_candidate",
+                                        payload: [
+                                            "candidate_id": .string(cand.candidate_id),
+                                            "candidate_digest": .string(cand.candidate_digest)
+                                        ]
+                                    )
+                                }
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundColor(BridgeTheme.primaryBlue)
+                            }
+                            if cand.status == "approved" {
+                                Button("Thực thi Commit (Luna – Low)") {
+                                    store.dispatchCommand(
+                                        busyKey: "v31_exec_commit",
+                                        action: "v31_execute_luna_commit",
+                                        payload: [
+                                            "candidate_id": .string(cand.candidate_id),
+                                            "request_id": .string(UUID().uuidString),
+                                            "current_commit_message": .string(cand.commit_message),
+                                            "current_plan_version": .int(wf.v31_plan_version),
+                                            "luna_available": .bool(true)
+                                        ]
+                                    )
+                                }
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundColor(BridgeTheme.emerald)
+                            }
+                            if cand.status == "lost_ack" {
+                                Button("Đối soát Lost ACK") {
+                                    store.dispatchCommand(
+                                        busyKey: "v31_rec_commit",
+                                        action: "v31_reconcile_commit",
+                                        payload: [
+                                            "candidate_id": .string(cand.candidate_id),
+                                            "request_id": .string("")
+                                        ]
+                                    )
+                                }
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundColor(BridgeTheme.amber)
+                            }
+                        }
+                        if !cand.last_commit_hash.isEmpty {
+                            Text("Commit SHA: \(cand.last_commit_hash)")
+                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                .foregroundColor(BridgeTheme.emerald)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private var summaryProgressCard: some View {
         let total = max(wf.total_steps, max(wf.original_steps.count, 1))
         let passed = min(wf.passed_steps_count, total)
@@ -999,7 +1554,7 @@ struct WorkflowDetailTimelineView: View {
 
                     if wf.can_vcp_commit {
                         BusyActionButton(
-                            title: "Lưu commit cục bộ (VCP)",
+                            title: "Tạo Candidate Commit (Luna – Low)",
                             systemImage: "tray.and.arrow.down.fill",
                             isBusy: store.isActionBusy("wf_vcp"),
                             tint: BridgeTheme.primaryBlue
@@ -1007,7 +1562,10 @@ struct WorkflowDetailTimelineView: View {
                             store.dispatchCommand(
                                 busyKey: "wf_vcp",
                                 action: "vcp_local_commit",
-                                payload: ["task_id": .string(wf.active_task_id)]
+                                payload: [
+                                    "task_id": .string(wf.active_task_id),
+                                    "luna_available": .bool(true)
+                                ]
                             )
                         }
                     }

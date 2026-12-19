@@ -56,7 +56,7 @@ struct InteractionView: View {
     }
 
     private var orderedChannels: [String] {
-        ["codex", "hydrogen", "neon", "carbon", "flexible", "agent6"]
+        ["codex", "hydrogen", "neon", "carbon", "flexible", "neon_orchestrator", "carbon_orchestrator", "agent6"]
     }
 
     private func slotFor(_ id: String) -> MobileSlotDto? {
@@ -220,7 +220,7 @@ struct InteractionView: View {
                                 ConversationHubRowCard(
                                     channelId: "group",
                                     title: "Kênh Chung",
-                                    subtitle: "Nhóm phối hợp 5 Agent · Điều phối chung",
+                                    subtitle: "Nhóm phối hợp 6 Agent · Điều phối chung",
                                     lastMessage: store.state.group_messages.last,
                                     badgeText: pendingPlanCount > 0 ? "Có kế hoạch mới" : nil,
                                     badgeTone: "amber",
@@ -256,7 +256,9 @@ struct InteractionView: View {
                                         let badge: String? = {
                                             if codexPlans > 0 { return "\(codexPlans) kế hoạch chờ duyệt" }
                                             if approvalCount > 0 { return "Chờ duyệt: \(approvalCount)" }
+                                            if sid == "neon_orchestrator" || sid == "carbon_orchestrator" { return "Orchestrator · Chỉ đọc" }
                                             if meta.isWorkflowOnly { return "Chỉ đọc · Ngoài luồng" }
+                                            if sid != "codex" { return "Lịch sử chỉ đọc" }
                                             return nil
                                         }()
                                         let tone = (codexPlans > 0 || approvalCount > 0) ? "amber" : "gray"
@@ -301,7 +303,14 @@ struct InteractionView: View {
             }
             .navigationBarHidden(true)
             .navigationDestination(for: String.self) { channelId in
-                InteractionThreadDetailView(store: store, channelId: channelId)
+                InteractionThreadDetailView(
+                    store: store,
+                    channelId: channelId,
+                    onGoToGeneral: {
+                        store.selectedChannel = "group"
+                        navPath = ["group"]
+                    }
+                )
             }
         }
         .onChange(of: store.pendingFocusPlanSeq) { _ in
@@ -437,6 +446,7 @@ private struct ConversationHubRowCard: View {
 struct InteractionThreadDetailView: View {
     @ObservedObject var store: MobileSyncStore
     let channelId: String
+    var onGoToGeneral: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     @State private var isPinnedToBottom: Bool = true
@@ -532,7 +542,7 @@ struct InteractionThreadDetailView: View {
                         Text("Kênh Chung")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundColor(BridgeTheme.textPrimary)
-                        Text("Nhóm phối hợp 5 Agent")
+                        Text("Nhóm phối hợp 6 Agent")
                             .font(.system(size: 12))
                             .foregroundColor(BridgeTheme.textSecondary)
                     }
@@ -588,6 +598,45 @@ struct InteractionThreadDetailView: View {
                 Rectangle().fill(BridgeTheme.borderSubtle).frame(height: 1)
             }
 
+            // Read-only Orchestrator context banner with bidirectional link back to Flowcard!
+            if channelId == "neon_orchestrator" || channelId == "carbon_orchestrator" {
+                let linkedSlot = store.state.slots.first(where: { $0.slot_id.lowercased() == channelId.lowercased() })
+                let linkedWf = linkedSlot?.active_recovery_workflow_id ?? ""
+                let linkedRec = linkedSlot?.active_recovery_session_id ?? ""
+                HStack(spacing: 8) {
+                    Image(systemName: "shield.lefthalf.filled")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(Color(red: 15 / 255, green: 118 / 255, blue: 110 / 255))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Kênh thực thi Orchestrator (Chỉ đọc)")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(Color(red: 15 / 255, green: 118 / 255, blue: 110 / 255))
+                        Text(linkedWf.isEmpty ? "Nhận nhiệm vụ tự động từ Flowcard." : "Phiên \(linkedRec) · \(linkedWf)")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(BridgeTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    if !linkedWf.isEmpty {
+                        Button("Quay lại Flowcard") {
+                            store.navigateToWorkflowStep(linkedWf)
+                        }
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color(red: 15 / 255, green: 118 / 255, blue: 110 / 255)))
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color(red: 240 / 255, green: 253 / 255, blue: 250 / 255))
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(Color(red: 153 / 255, green: 246 / 255, blue: 228 / 255)).frame(height: 1)
+                }
+            }
+
             // Optional Pending Plan Quick Banner inside Codex / Kênh Chung
             if (isGroup || isCodex), let pendingCtx = firstUnlinkedPlanInThread {
                 Button {
@@ -641,8 +690,10 @@ struct InteractionThreadDetailView: View {
                                     icon: isGroup ? "bubble.left.and.bubble.right" : identity.symbol,
                                     title: isGroup ? "Kênh Chung chưa có tin nhắn" : "\(identity.shortName) đang chờ lệnh",
                                     message: isGroup
-                                        ? "Gửi yêu cầu ở khung dưới để Codex điều phối hoặc gọi agent con."
-                                        : "Gửi tin nhắn trực tiếp hoặc theo dõi kết quả từ quy trình tại đây."
+                                        ? "Gửi yêu cầu ở khung dưới tới Codex với 4 chế độ rõ ràng: Trao đổi, Khảo sát, Lập kế hoạch hoặc Điều chỉnh kế hoạch."
+                                        : isCodex
+                                            ? "Gửi yêu cầu tới Codex hoặc xem lịch sử trao đổi tại đây."
+                                            : "Kênh lịch sử chỉ đọc. Gửi yêu cầu mới tại Kênh chung — Codex."
                                 )
                             } else {
                                 if !isGroup,
@@ -787,15 +838,27 @@ struct InteractionThreadDetailView: View {
 
     @ViewBuilder
     private var composerArea: some View {
-        if identity.isWorkflowOnly {
+        // V3.1 Decision 2.1: ONLY Kênh chung — Codex allows input; every agent channel is read-only history.
+        if !isGroup && !isCodex {
             HStack(spacing: 10) {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(BridgeTheme.textSecondary)
-                Text("Agent 6 chỉ nhận lệnh điều phối trong Quy trình. Hội thoại này chỉ để theo dõi.")
+                Text("Kênh lịch sử chỉ đọc. Gửi yêu cầu mới tại Kênh chung — Codex.")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(BridgeTheme.textSecondary)
                 Spacer()
+                Button("Kênh chung") {
+                    BridgeTheme.tapLight()
+                    if let onGoToGeneral = onGoToGeneral {
+                        onGoToGeneral()
+                    } else {
+                        store.selectedChannel = "group"
+                        dismiss()
+                    }
+                }
+                .font(.system(size: 11.5, weight: .bold))
+                .foregroundColor(BridgeTheme.primaryBlue)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
@@ -813,34 +876,83 @@ struct InteractionThreadDetailView: View {
             let trimmed = draftBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
 
             VStack(spacing: 8) {
-                // Quick Mode Pills (01B / 02A): Plan Request + Subagent Call (group only)
+                // V3.1 Decision 2.1: 4 explicit modes in Kênh chung (default = Trao đổi; no call-subagent toggle!)
                 if isGroup || isCodex {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ToggleModePill(
-                                icon: "list.bullet.clipboard",
-                                title: "Lập kế hoạch",
-                                isOn: $store.askCodexForPlan,
-                                activeColor: BridgeTheme.primaryBlue
-                            )
-                            if isGroup {
-                                ToggleModePill(
-                                    icon: "bolt.fill",
-                                    title: "Gọi agent con",
-                                    isOn: $store.callSubagentMode,
-                                    activeColor: BridgeTheme.purple
-                                )
+                        HStack(spacing: 7) {
+                            ForEach([
+                                ("exchange", "Trao đổi"),
+                                ("survey", "Khảo sát"),
+                                ("plan", "Lập kế hoạch"),
+                                ("adjust_plan", "Điều chỉnh kế hoạch")
+                            ], id: \.0) { modeId, modeTitle in
+                                Button {
+                                    BridgeTheme.tapLight()
+                                    store.chatMode = modeId
+                                    store.askCodexForPlan = (modeId == "plan")
+                                } label: {
+                                    Text(modeTitle)
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .foregroundColor(store.chatMode == modeId ? .white : BridgeTheme.textPrimary)
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            Capsule().fill(store.chatMode == modeId ? BridgeTheme.primaryBlue : BridgeTheme.bgSubtle)
+                                        )
+                                        .overlay(
+                                            Capsule().stroke(store.chatMode == modeId ? BridgeTheme.primaryBlue : BridgeTheme.borderSubtle, lineWidth: 1)
+                                        )
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                         .padding(.horizontal, 14)
                     }
                 }
 
+                if (isGroup || isCodex) && !store.state.v31_mode_suggestion.isEmpty {
+                    let sug = store.state.v31_mode_suggestion
+                    let sugLabel: String = {
+                        switch sug {
+                        case "survey": return "Khảo sát"
+                        case "plan": return "Lập kế hoạch"
+                        case "adjust_plan": return "Điều chỉnh kế hoạch"
+                        default: return "Trao đổi"
+                        }
+                    }()
+                    HStack(spacing: 8) {
+                        Image(systemName: "lightbulb.fill")
+                            .font(.system(size: 12))
+                            .foregroundColor(BridgeTheme.primaryBlue)
+                        Text("Gợi ý chế độ: \(sugLabel) (không tự chuyển)")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(BridgeTheme.primaryBlue)
+                            .lineLimit(1)
+                        Spacer()
+                        Button("Chuyển") {
+                            BridgeTheme.tapLight()
+                            store.chatMode = sug
+                            store.askCodexForPlan = (sug == "plan")
+                        }
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(BridgeTheme.primaryBlue))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(BridgeTheme.primaryBlueSoft))
+                    .padding(.horizontal, 14)
+                }
+
                 HStack(alignment: .bottom, spacing: 8) {
                     TextField(
-                        isGroup
-                            ? (store.askCodexForPlan ? "Mô tả yêu cầu để Codex lập kế hoạch..." : "Nhắn tin vào Kênh Chung...")
-                            : "Nhắn trực tiếp với \(identity.shortName)...",
+                        store.chatMode == "plan"
+                            ? "Mô tả yêu cầu để Codex lập kế hoạch..."
+                            : (store.chatMode == "adjust_plan"
+                                ? "Mô tả điều chỉnh kế hoạch..."
+                                : (store.chatMode == "survey" ? "Mô tả nội dung cần khảo sát (chỉ đọc)..." : "Trao đổi với Codex...")),
                         text: draftBinding,
                         axis: .vertical
                     )
@@ -889,8 +1001,8 @@ struct InteractionThreadDetailView: View {
                                 payload: [
                                     "target": .string(targetSend),
                                     "text": .string(textToSend),
-                                    "ask_plan": .bool((isGroup || isCodex) && store.askCodexForPlan),
-                                    "call_subagent": .bool(isGroup && store.callSubagentMode)
+                                    "ask_plan": .bool((isGroup || isCodex) && store.chatMode == "plan"),
+                                    "chat_mode": .string(store.chatMode)
                                 ]
                             ) { _ in
                                 // Keep UI clear on error feedback; user can retype or resend

@@ -100,6 +100,26 @@ enum BridgeTheme {
                 isWorkflowOnly: true,
                 fg: colors.fg, bg: colors.bg, border: colors.border
             )
+        case "neon_orchestrator", "neon-orchestrator", "neon_orch":
+            return SlotIdentity(
+                slotId: "neon_orchestrator",
+                slotNumber: "07",
+                shortName: displayName?.isEmpty == false ? displayName! : "Neon Orchestrator",
+                symbol: "wrench.and.screwdriver.fill",
+                roleLabel: roleLabel?.isEmpty == false ? roleLabel! : "Phục hồi môi trường, build & sửa lỗi",
+                isWorkflowOnly: true,
+                fg: colors.fg, bg: colors.bg, border: colors.border
+            )
+        case "carbon_orchestrator", "carbon-orchestrator", "carbon_orch":
+            return SlotIdentity(
+                slotId: "carbon_orchestrator",
+                slotNumber: "08",
+                shortName: displayName?.isEmpty == false ? displayName! : "Carbon Orchestrator",
+                symbol: "checkmark.seal.fill",
+                roleLabel: roleLabel?.isEmpty == false ? roleLabel! : "Kiểm chứng thực tế GUI/WAV & bằng chứng",
+                isWorkflowOnly: true,
+                fg: colors.fg, bg: colors.bg, border: colors.border
+            )
         default:
             return SlotIdentity(
                 slotId: key.isEmpty ? "flexible" : key,
@@ -129,6 +149,11 @@ enum BridgeTheme {
             return (Color(red: 71 / 255, green: 85 / 255, blue: 105 / 255),
                     Color(red: 241 / 255, green: 245 / 255, blue: 249 / 255),
                     Color(red: 203 / 255, green: 213 / 255, blue: 225 / 255))
+        case "neon_orchestrator", "neon-orchestrator", "neon_orch",
+             "carbon_orchestrator", "carbon-orchestrator", "carbon_orch":
+            return (Color(red: 15 / 255, green: 118 / 255, blue: 110 / 255),
+                    Color(red: 204 / 255, green: 251 / 255, blue: 241 / 255),
+                    Color(red: 153 / 255, green: 246 / 255, blue: 228 / 255))
         default:
             return (purple, purpleSoft, Color(red: 221 / 255, green: 214 / 255, blue: 254 / 255))
         }
