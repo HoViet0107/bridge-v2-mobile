@@ -1394,62 +1394,126 @@ private struct WorkflowTimelineStepRow: View {
             .background(RoundedRectangle(cornerRadius: 9).fill(BridgeTheme.emeraldSoft))
             .overlay(RoundedRectangle(cornerRadius: 9).stroke(BridgeTheme.emeraldBorder, lineWidth: 1))
         } else {
-            VStack(alignment: .leading, spacing: 7) {
+            let hasErr = !cs.commit_error.isEmpty
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Image(systemName: "arrow.down.doc.fill")
+                    Image(systemName: hasErr ? "exclamationmark.octagon.fill" : "arrow.down.doc.fill")
                         .font(.system(size: 12.5, weight: .bold))
-                        .foregroundColor(BridgeTheme.primaryBlue)
-                    Text("Gợi ý lưu code từ Codex (\(cs.scope_label))")
+                        .foregroundColor(hasErr ? BridgeTheme.dangerRed : BridgeTheme.primaryBlue)
+                    Text(cs.scope_label.isEmpty ? "Gợi ý lưu code từ Codex" : cs.scope_label)
                         .font(.system(size: 12.5, weight: .bold))
-                        .foregroundColor(BridgeTheme.primaryBlue)
+                        .foregroundColor(hasErr ? BridgeTheme.dangerRed : BridgeTheme.primaryBlue)
                     Spacer()
                 }
 
-                Text(cs.commit_message)
-                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    .foregroundColor(BridgeTheme.textPrimary)
-                    .padding(7)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(BridgeTheme.bgSurface))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Tệp chỉ định (\(cs.designated_files.count)) — chỉ commit cục bộ, không push:")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(BridgeTheme.textSecondary)
-                    ForEach(cs.designated_files.prefix(5), id: \.self) { f in
-                        let isStaged = cs.already_staged_files.contains(f)
-                        Text("• \(f)\(isStaged ? " (đã sẵn trong staged)" : "")")
+                // Persistent Detailed Commit Error Box (Never vanishes after 3s!)
+                if hasErr {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Chi tiết lỗi khi thực hiện Commit:")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundColor(BridgeTheme.dangerRed)
+                            Spacer()
+                            Button {
+                                BridgeTheme.tapLight()
+                                UIPasteboard.general.string = cs.commit_error
+                                store.toastTone = "blue"
+                                store.toastMessage = "Đã sao chép chi tiết lỗi commit."
+                            } label: {
+                                Text("Chép lỗi")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(BridgeTheme.primaryBlue)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Text(cs.commit_error)
                             .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(isStaged ? BridgeTheme.emerald : BridgeTheme.textPrimary)
+                            .foregroundColor(BridgeTheme.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    if cs.designated_files.count > 5 {
-                        Text("+ \(cs.designated_files.count - 5) tệp chỉ định khác")
-                            .font(.system(size: 10.5))
-                            .foregroundColor(BridgeTheme.textMuted)
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(BridgeTheme.bgSurface))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(BridgeTheme.dangerBorder, lineWidth: 1))
+                }
+
+                // 1-Click Build/Cache `.gitignore` Hygiene Card
+                if !cs.suggested_ignore_rules.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Đã tự loại trừ \(max(cs.excluded_junk_count, 1)) tệp rác build/cache khỏi commit (\(cs.suggested_ignore_rules.joined(separator: ", "))).")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(BridgeTheme.textPrimary)
+
+                        BusyActionButton(
+                            title: "Đưa rác build/cache vào .gitignore",
+                            icon: "eye.slash.fill",
+                            style: .amber,
+                            isBusy: store.isActionBusy("sl_ignore_\(step.task_id)"),
+                            isEnabled: store.isConnectedToPc,
+                            fullWidth: true
+                        ) {
+                            store.dispatchCommand(
+                                busyKey: "sl_ignore_\(step.task_id)",
+                                action: "streamlined_apply_gitignore",
+                                payload: ["task_id": .string(step.task_id)]
+                            )
+                        }
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(BridgeTheme.amberSoft))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(BridgeTheme.amberBorder, lineWidth: 1))
+                }
+
+                if !cs.designated_files.isEmpty {
+                    Text(cs.commit_message)
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .foregroundColor(BridgeTheme.textPrimary)
+                        .padding(7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(BridgeTheme.bgSurface))
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Tệp chỉ định (\(cs.designated_files.count)) — chỉ commit cục bộ, không push:")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(BridgeTheme.textSecondary)
+                        ForEach(cs.designated_files.prefix(6), id: \.self) { f in
+                            let isStaged = cs.already_staged_files.contains(f)
+                            Text("• \(f)\(isStaged ? " (đã sẵn trong staged)" : "")")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundColor(isStaged ? BridgeTheme.emerald : BridgeTheme.textPrimary)
+                        }
+                        if cs.designated_files.count > 6 {
+                            Text("+ \(cs.designated_files.count - 6) tệp chỉ định khác")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(BridgeTheme.textMuted)
+                        }
                     }
                 }
 
                 HStack(spacing: 8) {
-                    BusyActionButton(
-                        title: "Lưu code (Luna Commit)",
-                        icon: "checkmark.circle.fill",
-                        style: .emerald,
-                        isBusy: store.isActionBusy("sl_commit_\(step.task_id)"),
-                        isEnabled: store.isConnectedToPc,
-                        fullWidth: true
-                    ) {
-                        store.dispatchCommand(
-                            busyKey: "sl_commit_\(step.task_id)",
-                            action: "streamlined_luna_commit",
-                            payload: [
-                                "task_id": .string(step.task_id),
-                                "commit_message": .string(cs.commit_message)
-                            ]
-                        )
+                    if !cs.designated_files.isEmpty {
+                        BusyActionButton(
+                            title: hasErr ? "Thử lại Commit (Luna)" : "Lưu code (Luna Commit)",
+                            icon: "checkmark.circle.fill",
+                            style: .emerald,
+                            isBusy: store.isActionBusy("sl_commit_\(step.task_id)"),
+                            isEnabled: store.isConnectedToPc,
+                            fullWidth: true
+                        ) {
+                            store.dispatchCommand(
+                                busyKey: "sl_commit_\(step.task_id)",
+                                action: "streamlined_luna_commit",
+                                payload: [
+                                    "task_id": .string(step.task_id),
+                                    "commit_message": .string(cs.commit_message)
+                                ]
+                            )
+                        }
                     }
 
                     BusyActionButton(
-                        title: "Để sau",
+                        title: hasErr ? "Đóng lỗi" : "Để sau",
                         style: .outline,
                         isBusy: store.isActionBusy("sl_dis_commit_\(step.task_id)"),
                         isEnabled: store.isConnectedToPc
@@ -1463,8 +1527,8 @@ private struct WorkflowTimelineStepRow: View {
                 }
             }
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: 10).fill(BridgeTheme.primaryBlueSoft))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(BridgeTheme.primaryBlueBorder, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 10).fill(hasErr ? BridgeTheme.dangerSoft : BridgeTheme.primaryBlueSoft))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(hasErr ? BridgeTheme.dangerBorder : BridgeTheme.primaryBlueBorder, lineWidth: 1))
         }
     }
 }

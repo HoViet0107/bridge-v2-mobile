@@ -983,6 +983,9 @@ struct MobileCommitSuggestionDto: Codable, Equatable {
     var already_staged_files: [String]
     var luna_available: Bool
     var committed_hash: String
+    var commit_error: String
+    var excluded_junk_count: Int
+    var suggested_ignore_rules: [String]
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -993,6 +996,9 @@ struct MobileCommitSuggestionDto: Codable, Equatable {
         self.already_staged_files = (try? c.decodeIfPresent([String].self, forKey: .already_staged_files)) ?? []
         self.luna_available = (try? c.decodeIfPresent(Bool.self, forKey: .luna_available)) ?? true
         self.committed_hash = (try? c.decodeIfPresent(String.self, forKey: .committed_hash)) ?? ""
+        self.commit_error = (try? c.decodeIfPresent(String.self, forKey: .commit_error)) ?? ""
+        self.excluded_junk_count = (try? c.decodeIfPresent(Int.self, forKey: .excluded_junk_count)) ?? 0
+        self.suggested_ignore_rules = (try? c.decodeIfPresent([String].self, forKey: .suggested_ignore_rules)) ?? []
     }
 }
 
