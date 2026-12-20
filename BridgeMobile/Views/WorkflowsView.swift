@@ -1647,6 +1647,7 @@ struct WorkflowDetailTimelineView: View {
         }
     }
 
+    @ViewBuilder
     private var summaryProgressCard: some View {
         let total = max(wf.total_steps, max(wf.original_steps.count, 1))
         let passed = min(wf.passed_steps_count, total)
