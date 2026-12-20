@@ -1121,20 +1121,23 @@ final class MobileSyncStore: ObservableObject {
                 }
                 if self.isCloudflareHtmlOrGatewayError(statusCode: statusCode, response: resp, data: data)
                     || (ep.isCloudflare && statusCode == 404) {
-                    if !isConflictRetry && ep.isCloudflare && await self.refreshCloudflareEndpointFromDiscoveryIfNeeded() {
-                        handedOffToRetry = true
-                        self.busyActionKeys.remove(busyKey)
-                        self.activeCommandTasks.removeValue(forKey: busyKey)
-                        self.dispatchCommandInternal(
-                            busyKey: busyKey,
-                            action: action,
-                            payload: payload,
-                            successToast: successToast,
-                            isConflictRetry: true,
-                            onError: onError,
-                            onResponse: onResponse
-                        )
-                        return
+                    if !isConflictRetry && ep.isCloudflare {
+                        let refreshed = await self.refreshCloudflareEndpointFromDiscoveryIfNeeded()
+                        if refreshed {
+                            handedOffToRetry = true
+                            self.busyActionKeys.remove(busyKey)
+                            self.activeCommandTasks.removeValue(forKey: busyKey)
+                            self.dispatchCommandInternal(
+                                busyKey: busyKey,
+                                action: action,
+                                payload: payload,
+                                successToast: successToast,
+                                isConflictRetry: true,
+                                onError: onError,
+                                onResponse: onResponse
+                            )
+                            return
+                        }
                     }
                     let errMsg = "Cloudflare Tunnel tạm ngắt hoặc sai khóa (HTTP \(statusCode)). Hãy mở PC và thử lại."
                     Haptics.notifyWarning()
@@ -1261,20 +1264,23 @@ final class MobileSyncStore: ObservableObject {
                 }
             } catch let urlErr as URLError {
                 if !Task.isCancelled {
-                    if !isConflictRetry && ep.isCloudflare && await self.refreshCloudflareEndpointFromDiscoveryIfNeeded() {
-                        handedOffToRetry = true
-                        self.busyActionKeys.remove(busyKey)
-                        self.activeCommandTasks.removeValue(forKey: busyKey)
-                        self.dispatchCommandInternal(
-                            busyKey: busyKey,
-                            action: action,
-                            payload: payload,
-                            successToast: successToast,
-                            isConflictRetry: true,
-                            onError: onError,
-                            onResponse: onResponse
-                        )
-                        return
+                    if !isConflictRetry && ep.isCloudflare {
+                        let refreshed = await self.refreshCloudflareEndpointFromDiscoveryIfNeeded()
+                        if refreshed {
+                            handedOffToRetry = true
+                            self.busyActionKeys.remove(busyKey)
+                            self.activeCommandTasks.removeValue(forKey: busyKey)
+                            self.dispatchCommandInternal(
+                                busyKey: busyKey,
+                                action: action,
+                                payload: payload,
+                                successToast: successToast,
+                                isConflictRetry: true,
+                                onError: onError,
+                                onResponse: onResponse
+                            )
+                            return
+                        }
                     }
                     Haptics.notifyWarning()
                     let errMsg = urlErr.code == .appTransportSecurityRequiresSecureConnection
