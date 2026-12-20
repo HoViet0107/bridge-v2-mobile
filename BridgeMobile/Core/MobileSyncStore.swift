@@ -65,6 +65,12 @@ final class MobileSyncStore: ObservableObject {
     private var draftsByChannel: [String: String] = [:]
     // Preserved idempotent command IDs across lost-ACK / network retries
     private var pendingRetryActionIds: [String: String] = [:]
+    private var lastCommitRequestIds: [String: String] = [:]
+
+    var isConnectedToPc: Bool {
+        if case .connected = connectionBadge { return true }
+        return false
+    }
 
     // WebSocket + 60fps Frame Coalescing + Exponential Backoff + Network Path Monitor Internals
     private var wsTask: URLSessionWebSocketTask?
@@ -796,16 +802,24 @@ final class MobileSyncStore: ObservableObject {
                  "v31_reconcile_commit": return "commit"
             case "decide_scope_expansion", "approve_task_write", "request_write_approval",
                  "request_scope_expansion", "reconcile_ownership", "v31_grant_decision",
-                 "v31_revoke_grant", "v31_reconcile_lock", "decide_approval": return "grants"
+                 "v31_decide_permission_request", "v31_revoke_grant", "v31_reconcile_lock",
+                 "decide_approval": return "grants"
+            case "v31_run_quality_check": return "quality"
             case "sync_bridge_docs", "ensure_bridge_gitignore": return "artifacts"
             default: return "workflow"
             }
         }()
         let isReadOnly = [
             "read_artifact_detail", "list_workspace_files", "v31_ask_codex_step",
-            "v31_recheck_step", "v31_analyze_rca", "v31_reconcile_commit",
+            "v31_recheck_step", "v31_analyze_rca",
             "v31_set_device_view", "test_mobile_push"
         ].contains(action)
+        // Section 14: When offline, block unsafe state-mutating writes so stale data never triggers conflicts!
+        if !isConnectedToPc && !isReadOnly {
+            busyActionKeys.remove(busyKey)
+            showToast("Mất kết nối với Bridge PC — dữ liệu có thể đã cũ, tạm khóa thao tác ghi an toàn.", tone: "amber")
+            return
+        }
         let expectedRev: UInt64? = isReadOnly ? nil : state.domain_revisions[v31Domain]
 
         var bgTaskId: UIBackgroundTaskIdentifier = .invalid
@@ -1164,16 +1178,101 @@ final class MobileSyncStore: ObservableObject {
         selectedTab = 0
     }
 
-    /// Approves or denies a structured Flowcard permission request with optimistic revision check.
-    func decideV31PermissionRequest(requestId: String, decision: String, ttlMinutes: Int = 30) {
+    /// Approves (full or partial), requests more info, or denies a structured Flowcard permission request.
+    func decideV31PermissionRequest(
+        requestId: String,
+        decision: String,
+        ttlMinutes: Int = 30,
+        selectedFiles: [String]? = nil,
+        moreInfoNote: String? = nil
+    ) {
+        var payload: [String: JSONValue] = [
+            "domain": .string("grants"),
+            "request_id": .string(requestId),
+            "decision": .string(decision),
+            "ttl_minutes": .int(ttlMinutes)
+        ]
+        if let files = selectedFiles {
+            payload["selected_files"] = .array(files.map { .string($0) })
+        }
+        if let note = moreInfoNote, !note.isEmpty {
+            payload["more_info_note"] = .string(note)
+        }
         dispatchCommand(
             busyKey: "v31_perm_\(requestId)",
             action: "v31_decide_permission_request",
+            payload: payload
+        )
+    }
+
+    func diagnoseV31Blocker(workflowId: String, stepId: String = "step-active") {
+        dispatchCommand(
+            busyKey: "v31_diag_\(workflowId)",
+            action: "v31_diagnose_propose",
             payload: [
-                "domain": .string("grants"),
-                "request_id": .string(requestId),
-                "decision": .string(decision),
-                "ttl_minutes": .int(ttlMinutes)
+                "workflow_id": .string(workflowId),
+                "step_id": .string(stepId)
+            ]
+        )
+    }
+
+    func selectV31ProductDecision(proposalId: String, optionId: String) {
+        dispatchCommand(
+            busyKey: "v31_prod_\(proposalId)",
+            action: "v31_select_product_decision",
+            payload: [
+                "proposal_id": .string(proposalId),
+                "option_id": .string(optionId)
+            ]
+        )
+    }
+
+    func acceptV31Proposal(proposalId: String) {
+        dispatchCommand(
+            busyKey: "v31_prop_\(proposalId)",
+            action: "v31_accept_proposal",
+            payload: ["proposal_id": .string(proposalId)]
+        )
+    }
+
+    func runV31QualityCheck(scope: String, workflowId: String, stepId: String = "") {
+        dispatchCommand(
+            busyKey: "v31_qc_\(scope)_\(workflowId)",
+            action: "v31_run_quality_check",
+            payload: [
+                "domain": .string("quality"),
+                "workflow_id": .string(workflowId),
+                "step_id": .string(stepId),
+                "scope": .string(scope),
+                "scope_target": .string(workflowId)
+            ]
+        )
+    }
+
+    func executeV31LunaCommit(candidate: V31CommitCandidateDto, planVersion: Int) {
+        let reqId = lastCommitRequestIds[candidate.candidate_id] ?? UUID().uuidString
+        lastCommitRequestIds[candidate.candidate_id] = reqId
+        dispatchCommand(
+            busyKey: "v31_exec_commit",
+            action: "v31_execute_luna_commit",
+            payload: [
+                "candidate_id": .string(candidate.candidate_id),
+                "request_id": .string(reqId),
+                "current_commit_message": .string(candidate.commit_message),
+                "current_plan_version": .int(planVersion)
+            ]
+        )
+    }
+
+    func reconcileV31LunaCommit(candidate: V31CommitCandidateDto) {
+        let reqId = lastCommitRequestIds[candidate.candidate_id] ?? ""
+        dispatchCommand(
+            busyKey: "v31_rec_commit",
+            action: "v31_reconcile_commit",
+            payload: [
+                "candidate_id": .string(candidate.candidate_id),
+                "candidate_fingerprint": .string(candidate.candidate_digest),
+                "request_id": .string(reqId)
             ]
         )
     }

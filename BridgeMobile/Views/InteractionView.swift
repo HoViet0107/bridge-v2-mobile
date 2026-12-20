@@ -220,7 +220,7 @@ struct InteractionView: View {
                                 ConversationHubRowCard(
                                     channelId: "group",
                                     title: "Kênh Chung",
-                                    subtitle: "Nhóm phối hợp 6 Agent · Điều phối chung",
+                                    subtitle: "Nhóm phối hợp 8 Agent · Điều phối chung",
                                     lastMessage: store.state.group_messages.last,
                                     badgeText: pendingPlanCount > 0 ? "Có kế hoạch mới" : nil,
                                     badgeTone: "amber",
@@ -258,8 +258,7 @@ struct InteractionView: View {
                                             if approvalCount > 0 { return "Chờ duyệt: \(approvalCount)" }
                                             if sid == "neon_orchestrator" || sid == "carbon_orchestrator" { return "Orchestrator · Chỉ đọc" }
                                             if meta.isWorkflowOnly { return "Chỉ đọc · Ngoài luồng" }
-                                            if sid != "codex" { return "Lịch sử chỉ đọc" }
-                                            return nil
+                                            return "Lịch sử chỉ đọc"
                                         }()
                                         let tone = (codexPlans > 0 || approvalCount > 0) ? "amber" : "gray"
 
@@ -542,7 +541,7 @@ struct InteractionThreadDetailView: View {
                         Text("Kênh Chung")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundColor(BridgeTheme.textPrimary)
-                        Text("Nhóm phối hợp 6 Agent")
+                        Text("Nhóm phối hợp 8 Agent")
                             .font(.system(size: 12))
                             .foregroundColor(BridgeTheme.textSecondary)
                     }
@@ -690,10 +689,8 @@ struct InteractionThreadDetailView: View {
                                     icon: isGroup ? "bubble.left.and.bubble.right" : identity.symbol,
                                     title: isGroup ? "Kênh Chung chưa có tin nhắn" : "\(identity.shortName) đang chờ lệnh",
                                     message: isGroup
-                                        ? "Gửi yêu cầu ở khung dưới tới Codex với 4 chế độ rõ ràng: Trao đổi, Khảo sát, Lập kế hoạch hoặc Điều chỉnh kế hoạch."
-                                        : isCodex
-                                            ? "Gửi yêu cầu tới Codex hoặc xem lịch sử trao đổi tại đây."
-                                            : "Kênh lịch sử chỉ đọc. Gửi yêu cầu mới tại Kênh chung — Codex."
+                                        ? "Gửi yêu cầu ở khung dưới tới Codex với 5 chế độ rõ ràng: Trao đổi, Khảo sát, Kiểm tra chất lượng, Lập kế hoạch hoặc Điều chỉnh kế hoạch."
+                                        : "Kênh lịch sử chỉ đọc. Gửi yêu cầu mới tại Kênh chung — Codex."
                                 )
                             } else {
                                 if !isGroup,
@@ -838,8 +835,9 @@ struct InteractionThreadDetailView: View {
 
     @ViewBuilder
     private var composerArea: some View {
-        // V3.1 Decision 2.1: ONLY Kênh chung — Codex allows input; every agent channel is read-only history.
-        if !isGroup && !isCodex {
+        // V3.1 Decision 2.1 / Section 11 (P1-1): ONLY `Kênh chung — Codex` (`group`) allows input;
+        // every individual agent channel (`01 Codex` .. `08 Carbon Orchestrator`) is strictly read-only history.
+        if !isGroup {
             HStack(spacing: 10) {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 14, weight: .semibold))
@@ -876,13 +874,14 @@ struct InteractionThreadDetailView: View {
             let trimmed = draftBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
 
             VStack(spacing: 8) {
-                // V3.1 Decision 2.1: 4 explicit modes in Kênh chung (default = Trao đổi; no call-subagent toggle!)
+                // Section 11: 5 explicit modes in Kênh chung (default = Trao đổi; zero auto mode-switch!)
                 if isGroup || isCodex {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 7) {
                             ForEach([
                                 ("exchange", "Trao đổi"),
                                 ("survey", "Khảo sát"),
+                                ("quality_check", "Kiểm tra chất lượng"),
                                 ("plan", "Lập kế hoạch"),
                                 ("adjust_plan", "Điều chỉnh kế hoạch")
                             ], id: \.0) { modeId, modeTitle in
@@ -915,6 +914,7 @@ struct InteractionThreadDetailView: View {
                     let sugLabel: String = {
                         switch sug {
                         case "survey": return "Khảo sát"
+                        case "quality_check": return "Kiểm tra chất lượng"
                         case "plan": return "Lập kế hoạch"
                         case "adjust_plan": return "Điều chỉnh kế hoạch"
                         default: return "Trao đổi"
@@ -952,7 +952,9 @@ struct InteractionThreadDetailView: View {
                             ? "Mô tả yêu cầu để Codex lập kế hoạch..."
                             : (store.chatMode == "adjust_plan"
                                 ? "Mô tả điều chỉnh kế hoạch..."
-                                : (store.chatMode == "survey" ? "Mô tả nội dung cần khảo sát (chỉ đọc)..." : "Trao đổi với Codex...")),
+                                : (store.chatMode == "quality_check"
+                                    ? "Mô tả phạm vi cần kiểm tra chất lượng / bảo mật (chỉ đọc)..."
+                                    : (store.chatMode == "survey" ? "Mô tả nội dung cần khảo sát (codebase / công nghệ, chỉ đọc)..." : "Trao đổi với Codex..."))),
                         text: draftBinding,
                         axis: .vertical
                     )

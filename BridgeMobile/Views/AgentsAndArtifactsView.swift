@@ -597,15 +597,29 @@ struct AgentSlotDetailView: View {
                                             .foregroundColor(BridgeTheme.textPrimary)
                                     }
                                     HStack(spacing: 10) {
-                                        Button("Khôi phục phiên") {
-                                            store.dispatchCommand(
-                                                busyKey: "reconn_\(slot.slot_id)",
-                                                action: "reconnect_slot",
-                                                payload: ["slot_id": .string(slot.slot_id)]
-                                            )
+                                        if slot.selected_session_id.isEmpty {
+                                            Button("+ Tạo & kết nối phiên") {
+                                                store.dispatchCommand(
+                                                    busyKey: "new_sess_\(slot.slot_id)",
+                                                    action: "create_new_session",
+                                                    payload: ["slot_id": .string(slot.slot_id)]
+                                                )
+                                            }
+                                            .font(.system(size: 11.5, weight: .bold))
+                                            .foregroundColor(Color(red: 15 / 255, green: 118 / 255, blue: 110 / 255))
+                                            .disabled(connecting || busy || !store.isConnectedToPc)
+                                        } else {
+                                            Button("Khôi phục phiên") {
+                                                store.dispatchCommand(
+                                                    busyKey: "reconn_\(slot.slot_id)",
+                                                    action: "reconnect_slot",
+                                                    payload: ["slot_id": .string(slot.slot_id)]
+                                                )
+                                            }
+                                            .font(.system(size: 11.5, weight: .bold))
+                                            .foregroundColor(Color(red: 15 / 255, green: 118 / 255, blue: 110 / 255))
+                                            .disabled(connecting || busy || !store.isConnectedToPc)
                                         }
-                                        .font(.system(size: 11.5, weight: .bold))
-                                        .foregroundColor(Color(red: 15 / 255, green: 118 / 255, blue: 110 / 255))
                                         Button("Mở lịch sử Orchestrator") {
                                             store.navigateToOrchestratorHistory(slotId: slot.slot_id)
                                         }
@@ -662,15 +676,25 @@ struct AgentSlotDetailView: View {
                                 }
                             } else {
                                 BusyActionButton(
-                                    title: slot.selected_session_id.isEmpty ? "Chọn phiên để kết nối" : "Kết nối phiên hiện tại",
-                                    icon: "bolt.horizontal.fill",
+                                    title: slot.selected_session_id.isEmpty
+                                        ? (slot.is_orchestrator ? "+ Tạo & kết nối phiên Orchestrator" : "Chọn phiên để kết nối")
+                                        : "Kết nối phiên hiện tại",
+                                    icon: slot.selected_session_id.isEmpty && slot.is_orchestrator ? "plus.circle.fill" : "bolt.horizontal.fill",
                                     style: .primaryBlue,
                                     isBusy: connecting,
-                                    isEnabled: !busy,
+                                    isEnabled: !busy && store.isConnectedToPc,
                                     fullWidth: true
                                 ) {
                                     if slot.selected_session_id.isEmpty {
-                                        showSessionPicker = true
+                                        if slot.is_orchestrator {
+                                            store.dispatchCommand(
+                                                busyKey: "new_sess_\(slot.slot_id)",
+                                                action: "create_new_session",
+                                                payload: ["slot_id": .string(slot.slot_id)]
+                                            )
+                                        } else {
+                                            showSessionPicker = true
+                                        }
                                     } else {
                                         store.dispatchCommand(
                                             busyKey: "conn_\(slot.slot_id)",
