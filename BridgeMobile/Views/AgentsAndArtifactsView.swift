@@ -24,10 +24,10 @@ struct AgentsView: View {
         return out
     }
 
-    private var orchestratorSlots: [MobileSlotDto] {
+    private var primarySixSlots: [MobileSlotDto] {
         store.state.slots.filter {
             let sid = $0.slot_id.lowercased()
-            return sid == "neon_orchestrator" || sid == "carbon_orchestrator" || $0.is_orchestrator
+            return sid != "neon_orchestrator" && sid != "carbon_orchestrator" && !$0.is_orchestrator
         }
     }
 
@@ -40,7 +40,7 @@ struct AgentsView: View {
     }
 
     private var slotsNeedingAttention: [MobileSlotDto] {
-        store.state.slots.filter {
+        primarySixSlots.filter {
             $0.needs_unknown_ack || $0.needs_ownership_reconcile || $0.pending_approval_count > 0 || !$0.error.isEmpty
         }
     }
@@ -57,12 +57,12 @@ struct AgentsView: View {
                                 Text("Đặc vụ")
                                     .font(.system(size: 22, weight: .bold))
                                     .foregroundColor(BridgeTheme.textPrimary)
-                                Text("5 Slot chính, 2 Orchestrator phục hồi & Agent 6")
+                                Text("5 Slot phối hợp chính & Agent 6")
                                     .font(.system(size: 13))
                                     .foregroundColor(BridgeTheme.textSecondary)
                             }
                             Spacer()
-                            StatusPill(text: "\(store.state.slots.filter { $0.is_connected }.count)/\(max(store.state.slots.count, 8)) online", tone: "blue", showDot: true)
+                            StatusPill(text: "\(primarySixSlots.filter { $0.is_connected }.count)/6 online", tone: "blue", showDot: true)
                         }
 
                         // Top Alert Banner for Pending Approvals / Recovery Issues (12)
@@ -118,24 +118,6 @@ struct AgentsView: View {
                                         BridgeTheme.tapLight()
                                         store.selectedAgentSlotId = slot.slot_id
                                         navPath = [slot.slot_id]
-                                    }
-                                }
-                            }
-
-                            // Dedicated V3.1 Recovery Orchestrators Section (07 & 08)
-                            if !orchestratorSlots.isEmpty {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    Text("Đặc vụ điều phối phục hồi (Orchestrator · 07–08)")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundColor(Color(red: 15 / 255, green: 118 / 255, blue: 110 / 255))
-                                        .padding(.horizontal, 2)
-
-                                    ForEach(orchestratorSlots) { orch in
-                                        AgentSlotSummaryRowCard(slot: orch, ownershipCount: ownershipCount(for: orch.slot_id)) {
-                                            BridgeTheme.tapLight()
-                                            store.selectedAgentSlotId = orch.slot_id
-                                            navPath = [orch.slot_id]
-                                        }
                                     }
                                 }
                             }

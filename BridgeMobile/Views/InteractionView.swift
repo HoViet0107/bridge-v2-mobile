@@ -56,7 +56,14 @@ struct InteractionView: View {
     }
 
     private var orderedChannels: [String] {
-        ["codex", "hydrogen", "neon", "carbon", "flexible", "neon_orchestrator", "carbon_orchestrator", "agent6"]
+        var base = ["codex", "hydrogen", "neon", "carbon", "flexible"]
+        for orchId in ["neon_orchestrator", "carbon_orchestrator"] {
+            if let s = slotFor(orchId), !s.messages.isEmpty {
+                base.append(orchId)
+            }
+        }
+        base.append("agent6")
+        return base
     }
 
     private func slotFor(_ id: String) -> MobileSlotDto? {

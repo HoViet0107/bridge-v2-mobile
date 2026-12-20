@@ -910,6 +910,92 @@ struct MobileScopeExpansionDto: Codable, Equatable, Identifiable {
     }
 }
 
+struct MobileStepAttachmentDto: Codable, Equatable, Identifiable {
+    var attachment_id: String
+    var task_id: String
+    var file_name: String
+    var media_kind: String       // "image" | "audio" | "video" | "file"
+    var mime_type: String
+    var size_bytes: UInt64
+    var size_label: String
+    var local_path: String
+    var download_url: String
+
+    var id: String { attachment_id.isEmpty ? "\(task_id)::\(file_name)" : attachment_id }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.attachment_id = (try? c.decodeIfPresent(String.self, forKey: .attachment_id)) ?? ""
+        self.task_id = (try? c.decodeIfPresent(String.self, forKey: .task_id)) ?? ""
+        self.file_name = (try? c.decodeIfPresent(String.self, forKey: .file_name)) ?? "file"
+        self.media_kind = (try? c.decodeIfPresent(String.self, forKey: .media_kind)) ?? "file"
+        self.mime_type = (try? c.decodeIfPresent(String.self, forKey: .mime_type)) ?? "application/octet-stream"
+        self.size_bytes = (try? c.decodeIfPresent(UInt64.self, forKey: .size_bytes)) ?? 0
+        self.size_label = (try? c.decodeIfPresent(String.self, forKey: .size_label)) ?? ""
+        self.local_path = (try? c.decodeIfPresent(String.self, forKey: .local_path)) ?? ""
+        self.download_url = (try? c.decodeIfPresent(String.self, forKey: .download_url)) ?? ""
+    }
+}
+
+struct MobileProposedTailStepDto: Codable, Equatable, Identifiable {
+    var step_number: Int
+    var title: String
+    var objective: String
+    var target_paths: [String]
+
+    var id: String { "\(step_number)::\(title)" }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.step_number = (try? c.decodeIfPresent(Int.self, forKey: .step_number)) ?? 1
+        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        self.objective = (try? c.decodeIfPresent(String.self, forKey: .objective)) ?? ""
+        self.target_paths = (try? c.decodeIfPresent([String].self, forKey: .target_paths)) ?? []
+    }
+}
+
+struct MobileForwardReplanDto: Codable, Equatable {
+    var anchor_task_id: String
+    var from_step_number: Int
+    var old_total_steps: Int
+    var new_total_steps: Int
+    var locked_completed_steps: [String]
+    var reason_vi: String
+    var proposed_tail_steps: [MobileProposedTailStepDto]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.anchor_task_id = (try? c.decodeIfPresent(String.self, forKey: .anchor_task_id)) ?? ""
+        self.from_step_number = (try? c.decodeIfPresent(Int.self, forKey: .from_step_number)) ?? 1
+        self.old_total_steps = (try? c.decodeIfPresent(Int.self, forKey: .old_total_steps)) ?? 1
+        self.new_total_steps = (try? c.decodeIfPresent(Int.self, forKey: .new_total_steps)) ?? 1
+        self.locked_completed_steps = (try? c.decodeIfPresent([String].self, forKey: .locked_completed_steps)) ?? []
+        self.reason_vi = (try? c.decodeIfPresent(String.self, forKey: .reason_vi)) ?? ""
+        self.proposed_tail_steps = (try? c.decodeIfPresent([MobileProposedTailStepDto].self, forKey: .proposed_tail_steps)) ?? []
+    }
+}
+
+struct MobileCommitSuggestionDto: Codable, Equatable {
+    var task_id: String
+    var scope_label: String
+    var commit_message: String
+    var designated_files: [String]
+    var already_staged_files: [String]
+    var luna_available: Bool
+    var committed_hash: String
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.task_id = (try? c.decodeIfPresent(String.self, forKey: .task_id)) ?? ""
+        self.scope_label = (try? c.decodeIfPresent(String.self, forKey: .scope_label)) ?? ""
+        self.commit_message = (try? c.decodeIfPresent(String.self, forKey: .commit_message)) ?? ""
+        self.designated_files = (try? c.decodeIfPresent([String].self, forKey: .designated_files)) ?? []
+        self.already_staged_files = (try? c.decodeIfPresent([String].self, forKey: .already_staged_files)) ?? []
+        self.luna_available = (try? c.decodeIfPresent(Bool.self, forKey: .luna_available)) ?? true
+        self.committed_hash = (try? c.decodeIfPresent(String.self, forKey: .committed_hash)) ?? ""
+    }
+}
+
 struct MobileOriginalStepDto: Codable, Equatable, Identifiable {
     var step_number: Int
     var task_id: String
@@ -939,6 +1025,11 @@ struct MobileOriginalStepDto: Codable, Equatable, Identifiable {
     var activity_count: Int
     var turns: [MobileWorkflowTurnDto]
     var scope_expansion: MobileScopeExpansionDto?
+    var blocker_case: String
+    var codex_explanation_vi: String
+    var attachments: [MobileStepAttachmentDto]
+    var forward_replan: MobileForwardReplanDto?
+    var commit_suggestion: MobileCommitSuggestionDto?
 
     var id: String { task_id }
 
@@ -973,6 +1064,11 @@ struct MobileOriginalStepDto: Codable, Equatable, Identifiable {
         self.turns = decodedTurns
         self.activity_count = (try? c.decode(Int.self, forKey: .activity_count)) ?? decodedTurns.count
         self.scope_expansion = try? c.decodeIfPresent(MobileScopeExpansionDto.self, forKey: .scope_expansion)
+        self.blocker_case = (try? c.decodeIfPresent(String.self, forKey: .blocker_case)) ?? ""
+        self.codex_explanation_vi = (try? c.decodeIfPresent(String.self, forKey: .codex_explanation_vi)) ?? ""
+        self.attachments = (try? c.decodeIfPresent([MobileStepAttachmentDto].self, forKey: .attachments)) ?? []
+        self.forward_replan = try? c.decodeIfPresent(MobileForwardReplanDto.self, forKey: .forward_replan)
+        self.commit_suggestion = try? c.decodeIfPresent(MobileCommitSuggestionDto.self, forKey: .commit_suggestion)
     }
 }
 
