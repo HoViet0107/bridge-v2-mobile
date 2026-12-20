@@ -686,7 +686,6 @@ final class MobileSyncStore: ObservableObject {
 
     // MARK: - Stage 4B + M3 60fps (`16ms`) Frame Coalescer with PC Restart Boot-ID Immunity
 
-    @discardableResult
     private func mergeIncomingDomainRevisions(
         _ incoming: [String: UInt64]?,
         domain: String? = nil,
@@ -712,6 +711,7 @@ final class MobileSyncStore: ObservableObject {
         }
     }
 
+    @discardableResult
     private func enqueueCoalescedState(
         _ newState: MobileSyncStateDto,
         seqId: UInt64,
@@ -804,8 +804,27 @@ final class MobileSyncStore: ObservableObject {
         payload: [String: JSONValue] = [:],
         successToast: String? = nil,
         onError: ((String) -> Void)? = nil,
-        onResponse: ((CommandResponseDto) -> Void)? = nil,
-        isConflictRetry: Bool = false
+        onResponse: ((CommandResponseDto) -> Void)? = nil
+    ) {
+        dispatchCommandInternal(
+            busyKey: busyKey,
+            action: action,
+            payload: payload,
+            successToast: successToast,
+            isConflictRetry: false,
+            onError: onError,
+            onResponse: onResponse
+        )
+    }
+
+    private func dispatchCommandInternal(
+        busyKey: String,
+        action: String,
+        payload: [String: JSONValue],
+        successToast: String?,
+        isConflictRetry: Bool,
+        onError: ((String) -> Void)?,
+        onResponse: ((CommandResponseDto) -> Void)?
     ) {
         guard let ep = endpoint else {
             showPairingSheet = true
@@ -956,14 +975,14 @@ final class MobileSyncStore: ObservableObject {
                         handedOffToRetry = true
                         self.busyActionKeys.remove(busyKey)
                         self.activeCommandTasks.removeValue(forKey: busyKey)
-                        self.dispatchCommand(
+                        self.dispatchCommandInternal(
                             busyKey: busyKey,
                             action: action,
                             payload: payload,
                             successToast: successToast,
+                            isConflictRetry: true,
                             onError: onError,
-                            onResponse: onResponse,
-                            isConflictRetry: true
+                            onResponse: onResponse
                         )
                         return
                     }
