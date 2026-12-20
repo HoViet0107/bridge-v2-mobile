@@ -60,8 +60,13 @@ struct WorkflowsView: View {
                         || (task.task_id == wf.active_task_id && (wf.attention_steps_count > 0 || wf.reverify_steps_count > 0))
                 case .running:
                     let s = task.state.lowercased()
+                    let isMultiPartial = task.total_steps > 1 && task.completed_steps < task.total_steps
                     return s.contains("run") || s.contains("progress") || s.contains("ready")
+                        || (isMultiPartial && !s.contains("cancel") && !s.contains("fail"))
                 case .done:
+                    if task.total_steps > 1 && task.completed_steps < task.total_steps {
+                        return false
+                    }
                     return task.user_accepted || task.state.lowercased().contains("complete") || task.state.lowercased().contains("accept")
                 }
             }()
@@ -234,10 +239,13 @@ private struct WorkflowHubTaskCard: View {
     let onTap: () -> Void
 
     var body: some View {
-        let userAccepted = task.user_accepted || (activeWorkflow?.user_accepted ?? false)
-        let wp = BridgeTheme.workStatusPalette(state: task.state, userAccepted: userAccepted)
         let total = max(activeWorkflow?.total_steps ?? task.total_steps, 1)
         let completed = min(activeWorkflow?.passed_steps_count ?? task.completed_steps, total)
+        let allStepsDone = total > 0 && completed >= total
+        let userAccepted = allStepsDone && (task.user_accepted || (activeWorkflow?.user_accepted ?? false))
+        let wp = !task.state_tone.isEmpty
+            ? BridgeTheme.toneColors(task.state_tone)
+            : BridgeTheme.workStatusPalette(state: task.state, userAccepted: userAccepted)
         let progress = Double(completed) / Double(total)
         let attentionCount = activeWorkflow?.attention_steps_count ?? 0
 
@@ -343,10 +351,20 @@ struct WorkflowDetailTimelineView: View {
     }
 
     var body: some View {
-        let wp = BridgeTheme.workStatusPalette(
-            state: isSyncedActiveTask ? wf.control_state : (taskSummary?.state ?? ""),
-            userAccepted: isSyncedActiveTask ? wf.user_accepted : (taskSummary?.user_accepted ?? false)
-        )
+        let totalSteps = max(wf.total_steps, max(wf.original_steps.count, 1))
+        let allDone = wf.passed_steps_count >= totalSteps
+        let wp: (fg: Color, bg: Color, border: Color) = {
+            if isSyncedActiveTask && !wf.active_task_state_tone.isEmpty {
+                return BridgeTheme.toneColors(wf.active_task_state_tone)
+            }
+            if let tone = taskSummary?.state_tone, !tone.isEmpty {
+                return BridgeTheme.toneColors(tone)
+            }
+            return BridgeTheme.workStatusPalette(
+                state: isSyncedActiveTask ? wf.control_state : (taskSummary?.state ?? ""),
+                userAccepted: allDone && (isSyncedActiveTask ? wf.user_accepted : (taskSummary?.user_accepted ?? false))
+            )
+        }()
 
         VStack(spacing: 0) {
             // Sub-header (< Quay lại + TASK ID + Single authoritative state badge)
@@ -876,6 +894,36 @@ private struct WorkflowTimelineStepRow: View {
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 9).fill(BridgeTheme.emeraldSoft))
+                } else if step.blocker_case.isEmpty && !step.needs_attention && !step.needs_reverify && !step.needs_reassessment {
+                    let readyToStart = step.can_start_step
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: readyToStart ? "play.circle.fill" : "clock")
+                                .font(.system(size: 13))
+                                .foregroundColor(readyToStart ? BridgeTheme.primaryBlue : BridgeTheme.textMuted)
+                                .padding(.top, 1)
+                            Text(!step.impact_summary.isEmpty
+                                ? step.impact_summary
+                                : (readyToStart
+                                    ? "Các bước trước đã hoàn tất — sẵn sàng bắt đầu bước này."
+                                    : "Đang chờ hoàn tất các bước trước."))
+                                .font(.system(size: 12, weight: readyToStart ? .semibold : .regular))
+                                .foregroundColor(readyToStart ? BridgeTheme.textPrimary : BridgeTheme.textSecondary)
+                        }
+                        if !step.objective.isEmpty {
+                            Text(step.objective)
+                                .font(.system(size: 11.5))
+                                .foregroundColor(BridgeTheme.textSecondary)
+                                .lineLimit(2)
+                        }
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 9).fill(readyToStart ? BridgeTheme.primaryBlueSoft : BridgeTheme.bgSubtle))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9)
+                            .stroke(readyToStart ? BridgeTheme.primaryBlueBorder : BridgeTheme.borderSubtle, lineWidth: 1)
+                    )
                 } else if !step.issue_headline.isEmpty || !step.impact_summary.isEmpty || !step.action_needed.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         if !step.issue_headline.isEmpty {
@@ -939,9 +987,25 @@ private struct WorkflowTimelineStepRow: View {
                     .overlay(RoundedRectangle(cornerRadius: 9).stroke(BridgeTheme.primaryBlueBorder, lineWidth: 1))
                 }
 
-                // 4. Direct 1-Click Blocker Resolution Buttons (Cases A / B / C — Zero Chat Typing!)
+                // 4. Direct 1-Click Blocker Resolution OR Pending Step Start Button (Zero Chat Typing!)
                 if !step.counts_as_passed && !step.blocker_case.isEmpty {
                     blockerActionDeck
+                } else if !step.counts_as_passed && step.blocker_case.isEmpty && step.can_start_step {
+                    BusyActionButton(
+                        title: "Bắt đầu bước này",
+                        busyTitle: "Đang khởi chạy...",
+                        icon: "play.fill",
+                        style: .primaryBlue,
+                        isBusy: store.isActionBusy("sl_start_\(step.task_id)"),
+                        isEnabled: store.isConnectedToPc && !wf.action_busy,
+                        fullWidth: true
+                    ) {
+                        store.dispatchCommand(
+                            busyKey: "sl_start_\(step.task_id)",
+                            action: "streamlined_start_step",
+                            payload: ["task_id": .string(step.task_id)]
+                        )
+                    }
                 }
 
                 // 5. Forward-Only Workflow Replan Card (Locks completed steps 1..k-1, rewrites k..M!)
@@ -1667,6 +1731,9 @@ struct FlowcardStepDetailSheet: View {
     @State private var questionText: String = ""
 
     private var wf: MobileWorkflowsDto { store.state.workflows }
+    private var curStep: MobileOriginalStepDto {
+        wf.original_steps.first(where: { $0.task_id == step.task_id }) ?? step
+    }
 
     var body: some View {
         NavigationStack {
@@ -1674,19 +1741,42 @@ struct FlowcardStepDetailSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     BridgeCard(background: BridgeTheme.bgSurface) {
                         HStack {
-                            Text("Bước \(step.step_number)")
+                            Text("Bước \(curStep.step_number)")
                                 .font(.system(size: 12, weight: .bold))
                                 .foregroundColor(BridgeTheme.primaryBlue)
                             Spacer()
-                            WrappingStepStatusBadge(label: step.status_label, tone: step.status_tone)
+                            WrappingStepStatusBadge(label: curStep.status_label, tone: curStep.status_tone)
                         }
-                        Text(step.full_title.isEmpty ? step.title : step.full_title)
+                        Text(curStep.full_title.isEmpty ? curStep.title : curStep.full_title)
                             .font(.system(size: 17, weight: .bold))
                             .foregroundColor(BridgeTheme.textPrimary)
-                        if !step.objective.isEmpty {
-                            Text(step.objective)
+                        if !curStep.objective.isEmpty {
+                            Text(curStep.objective)
                                 .font(.system(size: 13.5))
                                 .foregroundColor(BridgeTheme.textSecondary)
+                        }
+                    }
+
+                    if !curStep.counts_as_passed && curStep.blocker_case.isEmpty && curStep.can_start_step {
+                        BusyActionButton(
+                            title: "Bắt đầu bước này",
+                            busyTitle: "Đang khởi chạy...",
+                            icon: "play.fill",
+                            style: .primaryBlue,
+                            isBusy: store.isActionBusy("sl_start_\(curStep.task_id)"),
+                            isEnabled: store.isConnectedToPc && !wf.action_busy,
+                            fullWidth: true
+                        ) {
+                            store.dispatchCommand(
+                                busyKey: "sl_start_\(curStep.task_id)",
+                                action: "streamlined_start_step",
+                                payload: ["task_id": .string(curStep.task_id)],
+                                onResponse: { resp in
+                                    if resp.ok {
+                                        dismiss()
+                                    }
+                                }
+                            )
                         }
                     }
 
@@ -1704,11 +1794,11 @@ struct FlowcardStepDetailSheet: View {
                                 guard !q.isEmpty else { return }
                                 questionText = ""
                                 store.dispatchCommand(
-                                    busyKey: "v31_ask_\(step.task_id)",
+                                    busyKey: "v31_ask_\(curStep.task_id)",
                                     action: "v31_ask_codex_step",
                                     payload: [
-                                        "workflow_id": .string(step.task_id),
-                                        "step_id": .string(step.task_id),
+                                        "workflow_id": .string(curStep.task_id),
+                                        "step_id": .string(curStep.task_id),
                                         "question": .string(q)
                                     ]
                                 )
@@ -1716,7 +1806,9 @@ struct FlowcardStepDetailSheet: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundColor(BridgeTheme.primaryBlue)
                         }
-                        if let ans = wf.v31_flowcard_answer, !ans.text.isEmpty {
+                        if let ans = wf.v31_flowcard_answer,
+                           !ans.text.isEmpty,
+                           (ans.workflow_id.isEmpty || ans.workflow_id == curStep.task_id || ans.step_id == curStep.task_id) {
                             Text(ans.text)
                                 .font(.system(size: 12.5))
                                 .foregroundColor(BridgeTheme.textPrimary)
@@ -1726,7 +1818,7 @@ struct FlowcardStepDetailSheet: View {
                         }
                     }
 
-                    if let se = step.scope_expansion, se.status == "pending" {
+                    if let se = curStep.scope_expansion, se.status == "pending" {
                         Button {
                             onOpenScopeReview(se)
                         } label: {
@@ -1740,15 +1832,15 @@ struct FlowcardStepDetailSheet: View {
                     }
 
                     BridgeCard(background: BridgeTheme.bgSurface) {
-                        Text("Tệp mục tiêu (\(step.target_paths.count))")
+                        Text("Tệp mục tiêu (\(curStep.target_paths.count))")
                             .font(.system(size: 13.5, weight: .bold))
                             .foregroundColor(BridgeTheme.textPrimary)
-                        if step.target_paths.isEmpty {
+                        if curStep.target_paths.isEmpty {
                             Text("Chưa giới hạn tệp mục tiêu.")
                                 .font(.system(size: 12))
                                 .foregroundColor(BridgeTheme.textMuted)
                         } else {
-                            ForEach(step.target_paths, id: \.self) { path in
+                            ForEach(curStep.target_paths, id: \.self) { path in
                                 Text(path)
                                     .font(.system(size: 12, design: .monospaced))
                                     .foregroundColor(BridgeTheme.textPrimary)
@@ -1760,15 +1852,15 @@ struct FlowcardStepDetailSheet: View {
                     }
 
                     BridgeCard(background: BridgeTheme.bgSurface) {
-                        Text("Lịch sử các lượt chạy (mới nhất ở trên · \(step.turns.count))")
+                        Text("Lịch sử các lượt chạy (mới nhất ở trên · \(curStep.turns.count))")
                             .font(.system(size: 13.5, weight: .bold))
                             .foregroundColor(BridgeTheme.textPrimary)
-                        if step.turns.isEmpty {
+                        if curStep.turns.isEmpty {
                             Text("Bước này chưa có lượt chạy nào.")
                                 .font(.system(size: 12))
                                 .foregroundColor(BridgeTheme.textMuted)
                         } else {
-                            ForEach(Array(step.turns.reversed())) { turn in
+                            ForEach(Array(curStep.turns.reversed())) { turn in
                                 Button {
                                     onSelectTurn(turn)
                                 } label: {
@@ -1782,7 +1874,7 @@ struct FlowcardStepDetailSheet: View {
                 .padding(14)
             }
             .background(BridgeTheme.bgCanvas)
-            .navigationTitle("Chi tiết Bước \(step.step_number)")
+            .navigationTitle("Chi tiết Bước \(curStep.step_number)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

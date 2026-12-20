@@ -1036,6 +1036,7 @@ struct MobileOriginalStepDto: Codable, Equatable, Identifiable {
     var attachments: [MobileStepAttachmentDto]
     var forward_replan: MobileForwardReplanDto?
     var commit_suggestion: MobileCommitSuggestionDto?
+    var can_start_step: Bool
 
     var id: String { task_id }
 
@@ -1075,6 +1076,7 @@ struct MobileOriginalStepDto: Codable, Equatable, Identifiable {
         self.attachments = (try? c.decodeIfPresent([MobileStepAttachmentDto].self, forKey: .attachments)) ?? []
         self.forward_replan = try? c.decodeIfPresent(MobileForwardReplanDto.self, forKey: .forward_replan)
         self.commit_suggestion = try? c.decodeIfPresent(MobileCommitSuggestionDto.self, forKey: .commit_suggestion)
+        self.can_start_step = (try? c.decodeIfPresent(Bool.self, forKey: .can_start_step)) ?? false
     }
 }
 

@@ -192,7 +192,7 @@ final class MobileSyncStore: ObservableObject {
             selectedTab = pageIdx
         }
         if let slotStr = params["slot"], let slotIdx = Int(slotStr) {
-            let ids = ["codex", "hydrogen", "neon", "carbon", "flexible", "agent6"]
+            let ids = ["codex", "hydrogen", "neon", "carbon", "flexible", "agent6", "neon_orchestrator", "carbon_orchestrator"]
             if (0..<ids.count).contains(slotIdx) {
                 selectedChannel = ids[slotIdx]
                 selectedAgentSlotId = ids[slotIdx]
@@ -687,6 +687,31 @@ final class MobileSyncStore: ObservableObject {
     // MARK: - Stage 4B + M3 60fps (`16ms`) Frame Coalescer with PC Restart Boot-ID Immunity
 
     @discardableResult
+    private func mergeIncomingDomainRevisions(
+        _ incoming: [String: UInt64]?,
+        domain: String? = nil,
+        currentRevision: UInt64? = nil
+    ) {
+        if let incoming {
+            for (dom, rev) in incoming {
+                let merged = max(self.state.domain_revisions[dom] ?? 0, rev)
+                self.state.domain_revisions[dom] = merged
+                if var pend = self.pendingCoalescedState {
+                    pend.domain_revisions[dom] = max(pend.domain_revisions[dom] ?? 0, merged)
+                    self.pendingCoalescedState = pend
+                }
+            }
+        }
+        if let dom = domain, !dom.isEmpty, let rev = currentRevision {
+            let merged = max(self.state.domain_revisions[dom] ?? 0, rev)
+            self.state.domain_revisions[dom] = merged
+            if var pend = self.pendingCoalescedState {
+                pend.domain_revisions[dom] = max(pend.domain_revisions[dom] ?? 0, merged)
+                self.pendingCoalescedState = pend
+            }
+        }
+    }
+
     private func enqueueCoalescedState(
         _ newState: MobileSyncStateDto,
         seqId: UInt64,
@@ -779,7 +804,8 @@ final class MobileSyncStore: ObservableObject {
         payload: [String: JSONValue] = [:],
         successToast: String? = nil,
         onError: ((String) -> Void)? = nil,
-        onResponse: ((CommandResponseDto) -> Void)? = nil
+        onResponse: ((CommandResponseDto) -> Void)? = nil,
+        isConflictRetry: Bool = false
     ) {
         guard let ep = endpoint else {
             showPairingSheet = true
@@ -831,9 +857,12 @@ final class MobileSyncStore: ObservableObject {
         }
 
         let task = Task { @MainActor [weak self] in
+            var handedOffToRetry = false
             defer {
-                self?.busyActionKeys.remove(busyKey)
-                self?.activeCommandTasks.removeValue(forKey: busyKey)
+                if !handedOffToRetry {
+                    self?.busyActionKeys.remove(busyKey)
+                    self?.activeCommandTasks.removeValue(forKey: busyKey)
+                }
                 if bgTaskId != .invalid {
                     UIApplication.shared.endBackgroundTask(bgTaskId)
                     bgTaskId = .invalid
@@ -843,7 +872,13 @@ final class MobileSyncStore: ObservableObject {
 
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
-            req.timeoutInterval = action == "approve_plan" ? 20 : 15
+            req.timeoutInterval = [
+                "approve_plan",
+                "streamlined_luna_commit",
+                "streamlined_apply_gitignore",
+                "streamlined_start_step",
+                "vcp_local_commit"
+            ].contains(action) ? 30 : 15
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue("Bearer \(ep.token)", forHTTPHeaderField: "Authorization")
 
@@ -876,6 +911,24 @@ final class MobileSyncStore: ObservableObject {
                 self.pendingRetryActionIds.removeValue(forKey: busyKey)
 
                 if statusCode == 409 || decoded.data?["code"] == .string("REVISION_CONFLICT") || decoded.data?["error_code"] == .string("REVISION_CONFLICT") {
+                    let conflictRev: UInt64? = {
+                        guard let v = decoded.data?["current_revision"] else { return nil }
+                        switch v {
+                        case .int(let i) where i >= 0: return UInt64(i)
+                        case .double(let d) where d >= 0: return UInt64(d)
+                        case .string(let s): return UInt64(s)
+                        default: return nil
+                        }
+                    }()
+                    let conflictDom: String? = {
+                        guard case .string(let s)? = decoded.data?["domain"] else { return v31Domain }
+                        return s
+                    }()
+                    self.mergeIncomingDomainRevisions(
+                        decoded.state?.domain_revisions,
+                        domain: conflictDom,
+                        currentRevision: conflictRev
+                    )
                     if let updatedState = decoded.state {
                         _ = self.enqueueCoalescedState(
                             updatedState,
@@ -883,6 +936,36 @@ final class MobileSyncStore: ObservableObject {
                             serverBootId: decoded.server_boot_id ?? updatedState.server_boot_id,
                             forceAccept: true
                         )
+                    }
+                    let retryableActions: Set<String> = [
+                        "streamlined_luna_commit",
+                        "streamlined_apply_gitignore",
+                        "streamlined_dismiss_commit",
+                        "streamlined_start_step",
+                        "run_primary_step",
+                        "step_next_orchestration",
+                        "pause_orchestration",
+                        "resume_orchestration",
+                        "select_task",
+                        "select_project",
+                        "set_execution_mode",
+                        "sync_bridge_docs",
+                        "ensure_bridge_gitignore"
+                    ]
+                    if !isConflictRetry && retryableActions.contains(action) {
+                        handedOffToRetry = true
+                        self.busyActionKeys.remove(busyKey)
+                        self.activeCommandTasks.removeValue(forKey: busyKey)
+                        self.dispatchCommand(
+                            busyKey: busyKey,
+                            action: action,
+                            payload: payload,
+                            successToast: successToast,
+                            onError: onError,
+                            onResponse: onResponse,
+                            isConflictRetry: true
+                        )
+                        return
                     }
                     let msg = decoded.error ?? decoded.message ?? "Xung đột phiên bản dữ liệu — vui lòng tải lại trước khi thao tác tiếp."
                     self.revisionConflictMessage = msg
@@ -895,6 +978,7 @@ final class MobileSyncStore: ObservableObject {
                 if decoded.ok {
                     self.revisionConflictMessage = ""
                     if let updatedState = decoded.state {
+                        self.mergeIncomingDomainRevisions(updatedState.domain_revisions)
                         let accepted = self.enqueueCoalescedState(
                             updatedState,
                             seqId: decoded.seq_id ?? updatedState.seq_id,
@@ -913,6 +997,7 @@ final class MobileSyncStore: ObservableObject {
                     onResponse?(decoded)
                 } else {
                     if let updatedState = decoded.state {
+                        self.mergeIncomingDomainRevisions(updatedState.domain_revisions)
                         let accepted = self.enqueueCoalescedState(
                             updatedState,
                             seqId: decoded.seq_id ?? updatedState.seq_id,
@@ -1333,7 +1418,7 @@ final class MobileSyncStore: ObservableObject {
         } else if (0...4).contains(banner.targetPage) {
             selectedTab = banner.targetPage
             if banner.targetPage == 0 {
-                let ids = ["codex", "hydrogen", "neon", "carbon", "flexible", "agent6"]
+                let ids = ["codex", "hydrogen", "neon", "carbon", "flexible", "agent6", "neon_orchestrator", "carbon_orchestrator"]
                 selectedChannel = (0..<ids.count).contains(banner.targetSlot) ? ids[banner.targetSlot] : "group"
             }
         } else {
@@ -1357,7 +1442,7 @@ final class MobileSyncStore: ObservableObject {
         } else if (0...4).contains(page) {
             selectedTab = page
             if page == 0 {
-                let ids = ["codex", "hydrogen", "neon", "carbon", "flexible", "agent6"]
+                let ids = ["codex", "hydrogen", "neon", "carbon", "flexible", "agent6", "neon_orchestrator", "carbon_orchestrator"]
                 if (0..<ids.count).contains(slot) {
                     selectedChannel = ids[slot]
                 } else if slot == -1 {

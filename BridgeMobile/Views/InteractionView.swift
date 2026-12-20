@@ -166,7 +166,10 @@ struct InteractionView: View {
                                 BridgeTheme.tapLight()
                                 store.navigateToWorkflowStep(wf.task_id)
                             } label: {
-                                let wp = BridgeTheme.workStatusPalette(state: wf.state, userAccepted: wf.user_accepted)
+                                let allDone = wf.total_steps <= 1 || wf.completed_steps >= wf.total_steps
+                                let wp = wf.state_tone.isEmpty
+                                    ? BridgeTheme.workStatusPalette(state: wf.state, userAccepted: wf.user_accepted && allDone)
+                                    : BridgeTheme.toneColors(wf.state_tone)
                                 HStack(spacing: 10) {
                                     Image(systemName: "arrow.triangle.branch")
                                         .font(.system(size: 15, weight: .semibold))
