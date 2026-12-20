@@ -85,6 +85,8 @@ final class MobileSyncStore: ObservableObject {
     private var pathMonitor: NWPathMonitor?
     private let pathMonitorQueue = DispatchQueue(label: "com.bridgev2.mobile.nwpath")
     private var lastSatisfiedInterfaceSummary: String = ""
+    private var lastDiscoveryPollAt: Date = .distantPast
+    private var attachmentImageCache: [String: UIImage] = [:]
 
     private let urlSession: URLSession = {
         let cfg = URLSessionConfiguration.default
@@ -174,7 +176,10 @@ final class MobileSyncStore: ObservableObject {
                     host: pairPayload.host,
                     port: pairPayload.port,
                     pin: pairPayload.pin,
-                    nonce: pairPayload.nonce
+                    nonce: pairPayload.nonce,
+                    scheme: pairPayload.scheme,
+                    mode: pairPayload.mode,
+                    tunnelKey: pairPayload.tunnelKey
                 )
             }
             return
@@ -227,33 +232,174 @@ final class MobileSyncStore: ObservableObject {
         stopWebSocketStream()
     }
 
+    // MARK: - Cloudflare Tunnel Auth Headers & Silent Auto-Discovery
+
+    private func applyAuthHeaders(
+        _ req: inout URLRequest,
+        endpoint ep: PairedEndpointConfig,
+        includeBearer: Bool = true
+    ) {
+        if includeBearer && !ep.token.isEmpty {
+            req.setValue("Bearer \(ep.token)", forHTTPHeaderField: "Authorization")
+        }
+        if !ep.tunnelKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            req.setValue(ep.tunnelKey.trimmingCharacters(in: .whitespacesAndNewlines), forHTTPHeaderField: "X-Bridge-Tunnel-Key")
+        }
+    }
+
+    private func isCloudflareHtmlOrGatewayError(statusCode: Int, response: URLResponse?, data: Data) -> Bool {
+        if statusCode == 530 || statusCode == 502 || statusCode == 503 || statusCode == 521 || statusCode == 522 {
+            return true
+        }
+        if let http = response as? HTTPURLResponse {
+            let ct = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+            if ct.contains("text/html") && !data.isEmpty {
+                return true
+            }
+            if let finalHost = http.url?.host?.lowercased(), finalHost.contains("cloudflareaccess.com") {
+                return true
+            }
+        }
+        return false
+    }
+
+    @discardableResult
+    func refreshCloudflareEndpointFromDiscoveryIfNeeded(force: Bool = false) async -> Bool {
+        guard let ep = endpoint, ep.isCloudflare else { return false }
+        let discServer = (ep.discoveryServer.isEmpty ? ep.ntfyServer : ep.discoveryServer)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        let discTopic = ep.discoveryTopic.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tk = ep.tunnelKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !discServer.isEmpty, !discTopic.isEmpty, tk.count >= 16 else { return false }
+        if !force && Date().timeIntervalSince(lastDiscoveryPollAt) < 4.0 {
+            return false
+        }
+        lastDiscoveryPollAt = Date()
+        guard let url = URL(string: "\(discServer)/\(discTopic)/json?poll=1&since=24h") else { return false }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 6.0
+        do {
+            let (data, resp) = try await urlSession.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return false
+            }
+            let text = String(decoding: data, as: UTF8.self)
+            var newest: DiscoveredTunnelEndpoint?
+            for line in text.split(whereSeparator: \.isNewline) {
+                guard let lineData = String(line).data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                      let msg = obj["message"] as? String,
+                      msg.hasPrefix("BTUN1.") else {
+                    continue
+                }
+                if let rec = TunnelDiscoveryCrypto.decryptDiscoveryRecord(tunnelKey: tk, envelope: msg) {
+                    if let cur = newest {
+                        if rec.ts >= cur.ts { newest = rec }
+                    } else {
+                        newest = rec
+                    }
+                }
+            }
+            guard let best = newest else { return false }
+            let changed = best.host.lowercased() != ep.host.lowercased()
+                || ep.scheme.lowercased() != "https"
+                || ep.port != 443
+            if changed {
+                var updated = ep
+                updated.host = best.host
+                updated.scheme = best.scheme.isEmpty ? "https" : best.scheme
+                updated.port = best.port > 0 ? best.port : 443
+                updated.mode = "cloudflare"
+                let _ = KeychainHelper.saveEndpoint(updated)
+                self.endpoint = updated
+                return true
+            }
+        } catch {
+            return false
+        }
+        return false
+    }
+
     // MARK: - Pairing & Unpairing
 
-    func pairWithPC(host: String, port: Int, pin: String, nonce: String = "") async {
+    func pairWithPC(
+        host: String,
+        port: Int,
+        pin: String,
+        nonce: String = "",
+        scheme: String = "http",
+        mode: String = "tailscale",
+        tunnelKey: String = ""
+    ) async {
         let busyKey = "pair_pc"
         guard !busyActionKeys.contains(busyKey) else { return }
         busyActionKeys.insert(busyKey)
         defer { busyActionKeys.remove(busyKey) }
 
-        let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanPin = pin.replacingOccurrences(of: "-", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanHost.isEmpty, cleanPin.count == 6 else {
-            showToast("Vui lòng nhập đúng IP Tailscale (100.x.y.z) và mã PIN 6 chữ số.", tone: "amber")
+        var rawHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        var resolvedScheme = scheme.lowercased()
+        var resolvedMode = mode.lowercased()
+        var resolvedPort = port
+        var resolvedPin = pin.replacingOccurrences(of: "-", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var resolvedNonce = nonce.trimmingCharacters(in: .whitespacesAndNewlines)
+        var resolvedTunnelKey = tunnelKey.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Support pasting full `bridgemobile://pair?...` URI directly into manual field
+        if let parsed = PairingQRPayload.parse(from: rawHost) {
+            rawHost = parsed.host
+            resolvedPort = parsed.port
+            resolvedScheme = parsed.scheme
+            resolvedMode = parsed.mode
+            if resolvedPin.isEmpty { resolvedPin = parsed.pin }
+            if resolvedNonce.isEmpty { resolvedNonce = parsed.nonce }
+            if resolvedTunnelKey.isEmpty { resolvedTunnelKey = parsed.tunnelKey }
+        } else if rawHost.lowercased().hasPrefix("https://") {
+            resolvedScheme = "https"
+            rawHost = String(rawHost.dropFirst("https://".count))
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+            if let slash = rawHost.firstIndex(of: "/") {
+                rawHost = String(rawHost[..<slash])
+            }
+            if resolvedPort == 47821 || resolvedPort <= 0 { resolvedPort = 443 }
+            if rawHost.lowercased().hasSuffix(".trycloudflare.com") {
+                resolvedMode = "cloudflare"
+            }
+        } else if rawHost.lowercased().hasPrefix("http://") {
+            resolvedScheme = "http"
+            rawHost = String(rawHost.dropFirst("http://".count))
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+            if let slash = rawHost.firstIndex(of: "/") {
+                rawHost = String(rawHost[..<slash])
+            }
+        } else if rawHost.lowercased().hasSuffix(".trycloudflare.com") {
+            resolvedScheme = "https"
+            resolvedMode = "cloudflare"
+            resolvedPort = 443
+        }
+
+        guard !rawHost.isEmpty, resolvedPin.count == 6 else {
+            showToast("Vui lòng nhập đúng địa chỉ PC (Cloudflare HTTPS hoặc IP Tailscale) và mã PIN 6 chữ số.", tone: "amber")
             return
         }
 
-        guard let url = URL(string: "http://\(cleanHost):\(port)/api/v1/pair") else {
-            showToast("Địa chỉ IP hoặc cổng không hợp lệ.", tone: "red")
+        let basePairURL: String = (resolvedScheme == "https" && (resolvedPort == 443 || resolvedPort <= 0))
+            ? "https://\(rawHost)/api/v1/pair"
+            : "\(resolvedScheme)://\(rawHost):\(resolvedPort)/api/v1/pair"
+        guard let url = URL(string: basePairURL) else {
+            showToast("Địa chỉ máy chủ hoặc cổng không hợp lệ.", tone: "red")
             return
         }
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !resolvedTunnelKey.isEmpty {
+            req.setValue(resolvedTunnelKey, forHTTPHeaderField: "X-Bridge-Tunnel-Key")
+        }
         let deviceName = UIDevice.current.name
         let bodyObj: [String: String] = [
-            "nonce": nonce,
-            "pin": cleanPin,
+            "nonce": resolvedNonce,
+            "pin": resolvedPin,
             "device_name": deviceName
         ]
         req.httpBody = try? JSONSerialization.data(withJSONObject: bodyObj)
@@ -267,17 +413,21 @@ final class MobileSyncStore: ObservableObject {
             if urlErr.code == .appTransportSecurityRequiresSecureConnection {
                 showToast("Lỗi ATS (HTTP bị chặn trên iOS): kiểm tra NSAppTransportSecurity trong Info.plist.", tone: "red")
             } else {
-                showToast("Lỗi mạng/Tailscale tới \(cleanHost):\(port) (URLError \(urlErr.code.rawValue)). Kiểm tra Tailscale & listener trên PC.", tone: "red")
+                showToast("Không kết nối được \(rawHost) (URLError \(urlErr.code.rawValue)). Kiểm tra Bridge PC & Tunnel/Tailscale.", tone: "red")
             }
             return
         } catch {
-            showToast("Không kết nối được PC (\(cleanHost):\(port)): \(error.localizedDescription)", tone: "red")
+            showToast("Không kết nối được PC (\(rawHost)): \(error.localizedDescription)", tone: "red")
             return
         }
 
         let latency = max(1, Int(Date().timeIntervalSince(started) * 1000))
         guard let http = resp as? HTTPURLResponse else {
             showToast("Không nhận được phản hồi HTTP từ máy chủ PC.", tone: "red")
+            return
+        }
+        if isCloudflareHtmlOrGatewayError(statusCode: http.statusCode, response: resp, data: data) {
+            showToast("Cloudflare Tunnel tạm ngắt hoặc sai X-Bridge-Tunnel-Key (HTTP \(http.statusCode)). Thử tạo mã QR mới trên PC.", tone: "red")
             return
         }
 
@@ -287,7 +437,7 @@ final class MobileSyncStore: ObservableObject {
             handshake = try JSONDecoder().decode(PairHandshakeDto.self, from: data)
         } catch {
             if http.statusCode != 200 {
-                showToast("Ghép đôi thất bại (HTTP \(http.statusCode)). Kiểm tra mã PIN hoặc kết nối PC.", tone: "red")
+                showToast("Ghép đôi thất bại (HTTP \(http.statusCode)). Kiểm tra mã PIN hoặc khóa Tunnel.", tone: "red")
             } else {
                 showToast("Lỗi giải mã phản hồi ghép đôi: \(describeDecodingError(error))", tone: "red")
             }
@@ -300,28 +450,58 @@ final class MobileSyncStore: ObservableObject {
             return
         }
 
-        // 2. Persist paired session to Keychain and verify OSStatus == errSecSuccess
-        // Never overwrite a non-loopback cleanHost (e.g. 100.120.112.31) with a loopback fallback ("127.0.0.1")!
+        // 2. Persist paired session to Keychain — NEVER overwrite Cloudflare HTTPS port 443 with internal 47821!
+        let useCloudflare = resolvedMode == "cloudflare"
+            || resolvedScheme == "https"
+            || handshake.public_scheme?.lowercased() == "https"
+            || rawHost.lowercased().hasSuffix(".trycloudflare.com")
         let serverTs = handshake.tailscale_ip?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let serverIsUsableRemote = !serverTs.isEmpty && serverTs != "127.0.0.1" && serverTs.lowercased() != "localhost"
-        let clientIsUsableRemote = !cleanHost.isEmpty && cleanHost != "127.0.0.1" && cleanHost.lowercased() != "localhost"
-        let resolvedHost: String
-        if clientIsUsableRemote {
-            resolvedHost = cleanHost
-        } else if serverIsUsableRemote {
-            resolvedHost = serverTs
+        let clientIsUsableRemote = !rawHost.isEmpty && rawHost != "127.0.0.1" && rawHost.lowercased() != "localhost"
+        let finalHost: String
+        let finalPort: Int
+        let finalScheme: String
+        let finalMode: String
+        if useCloudflare {
+            finalMode = "cloudflare"
+            finalScheme = "https"
+            if let pubHost = handshake.public_host?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !pubHost.isEmpty,
+               rawHost == "127.0.0.1" || rawHost.lowercased() == "localhost" {
+                finalHost = pubHost
+            } else {
+                finalHost = rawHost
+            }
+            finalPort = 443
         } else {
-            resolvedHost = cleanHost
+            finalMode = "tailscale"
+            finalScheme = "http"
+            if clientIsUsableRemote {
+                finalHost = rawHost
+            } else if serverIsUsableRemote {
+                finalHost = serverTs
+            } else {
+                finalHost = rawHost
+            }
+            finalPort = handshake.port ?? resolvedPort
         }
+        let finalTunnelKey = (handshake.tunnel_key?.isEmpty == false ? handshake.tunnel_key! : resolvedTunnelKey)
+        let finalDiscTopic = handshake.discovery_topic ?? ""
+        let finalDiscServer = handshake.discovery_server ?? handshake.ntfy_server ?? "https://ntfy.sh"
         let cfg = PairedEndpointConfig(
-            host: resolvedHost,
-            port: handshake.port ?? port,
+            host: finalHost,
+            port: finalPort,
             token: token,
             deviceId: handshake.device_id ?? UUID().uuidString,
             pcName: handshake.pc_name ?? "Windows PC",
             ntfyServer: handshake.ntfy_server ?? "https://ntfy.sh",
             ntfyTopic: handshake.ntfy_topic ?? "",
-            serverBootId: handshake.server_boot_id
+            serverBootId: handshake.server_boot_id,
+            mode: finalMode,
+            scheme: finalScheme,
+            tunnelKey: finalTunnelKey,
+            discoveryTopic: finalDiscTopic,
+            discoveryServer: finalDiscServer
         )
         let kcStatus = KeychainHelper.saveEndpoint(cfg)
         guard kcStatus == errSecSuccess else {
@@ -336,6 +516,7 @@ final class MobileSyncStore: ObservableObject {
         showPairingSheet = false
 
         // 3. Decode initial `state` separately; if it fails, report key/type and recover via `/api/v1/sync`
+        let modeBadge = useCloudflare ? "Cloudflare Tunnel (không cần VPN)" : "Tailscale"
         do {
             let wrapped = try JSONDecoder().decode(PairStateWrapperDto.self, from: data)
             if let initialState = wrapped.state {
@@ -348,7 +529,7 @@ final class MobileSyncStore: ObservableObject {
                 if accepted {
                     self.connectionBadge = .connected(latencyMs: latency)
                 }
-                showToast("Đã ghép đôi bảo mật với \(cfg.pcName) qua Tailscale!", tone: "green")
+                showToast("Đã ghép đôi bảo mật với \(cfg.pcName) qua \(modeBadge)!", tone: "green")
             } else {
                 showToast("Đã ghép đôi với \(cfg.pcName). Đang đồng bộ trạng thái ban đầu...", tone: "blue")
                 await fetchDeltaCatchUp(forceFull: true)
@@ -377,7 +558,7 @@ final class MobileSyncStore: ObservableObject {
                 req.httpMethod = "POST"
                 req.timeoutInterval = 3.0
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                req.setValue("Bearer \(ep.token)", forHTTPHeaderField: "Authorization")
+                self?.applyAuthHeaders(&req, endpoint: ep)
                 let cmd = CommandRequestDto(
                     client_action_id: UUID().uuidString,
                     action: "revoke_self_device",
@@ -447,7 +628,7 @@ final class MobileSyncStore: ObservableObject {
         }
     }
 
-    func fetchDeltaCatchUp(forceFull: Bool = false) async {
+    func fetchDeltaCatchUp(forceFull: Bool = false, isDiscoveryRetry: Bool = false) async {
         guard let ep = endpoint else { return }
         let querySeq: UInt64 = forceFull ? 0 : lastSeqId
         let encodedBoot = serverBootId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
@@ -456,7 +637,7 @@ final class MobileSyncStore: ObservableObject {
             return
         }
         var req = URLRequest(url: url)
-        req.setValue("Bearer \(ep.token)", forHTTPHeaderField: "Authorization")
+        applyAuthHeaders(&req, endpoint: ep)
 
         do {
             let t0 = Date()
@@ -469,6 +650,13 @@ final class MobileSyncStore: ObservableObject {
                     unpairLocalDevice()
                     showToast("Phiên ghép đôi đã bị thu hồi từ máy tính PC. Vui lòng quét lại QR.", tone: "red")
                     return
+                }
+                if !isDiscoveryRetry && ep.isCloudflare
+                    && (isCloudflareHtmlOrGatewayError(statusCode: http.statusCode, response: resp, data: data) || http.statusCode == 404) {
+                    if await refreshCloudflareEndpointFromDiscoveryIfNeeded() {
+                        await fetchDeltaCatchUp(forceFull: forceFull, isDiscoveryRetry: true)
+                        return
+                    }
                 }
                 guard http.statusCode == 200 else {
                     if pendingPlanFocusAwaitingSync {
@@ -532,9 +720,17 @@ final class MobileSyncStore: ObservableObject {
             showToast("Lỗi giải mã /sync: \(describeDecodingError(decErr))", tone: "amber")
         } catch let urlErr as URLError {
             if case .unpaired = connectionBadge { return }
+            if !isDiscoveryRetry && ep.isCloudflare {
+                if await refreshCloudflareEndpointFromDiscoveryIfNeeded() {
+                    await fetchDeltaCatchUp(forceFull: forceFull, isDiscoveryRetry: true)
+                    return
+                }
+            }
             let reasonText: String
             if urlErr.code == .appTransportSecurityRequiresSecureConnection {
                 reasonText = "Lỗi ATS (HTTP bị chặn)"
+            } else if ep.isCloudflare {
+                reasonText = "Đang nối lại Cloudflare Tunnel (URLError \(urlErr.code.rawValue))..."
             } else {
                 reasonText = "Đang nối lại Tailscale (URLError \(urlErr.code.rawValue))..."
             }
@@ -573,7 +769,7 @@ final class MobileSyncStore: ObservableObject {
             return
         }
         var req = URLRequest(url: wsURL)
-        req.setValue("Bearer \(ep.token)", forHTTPHeaderField: "Authorization")
+        applyAuthHeaders(&req, endpoint: ep)
 
         let task = urlSession.webSocketTask(with: req)
         self.wsTask = task
@@ -607,6 +803,7 @@ final class MobileSyncStore: ObservableObject {
                     let delayNs = self.nextReconnectDelayNanoseconds()
                     try? await Task.sleep(nanoseconds: delayNs)
                     if !Task.isCancelled && self.endpoint != nil {
+                        _ = await self.refreshCloudflareEndpointFromDiscoveryIfNeeded()
                         await self.fetchDeltaCatchUp()
                         self.startWebSocketStream()
                     }
@@ -899,7 +1096,7 @@ final class MobileSyncStore: ObservableObject {
                 "vcp_local_commit"
             ].contains(action) ? 30 : 15
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.setValue("Bearer \(ep.token)", forHTTPHeaderField: "Authorization")
+            self.applyAuthHeaders(&req, endpoint: ep)
 
             let cmd = CommandRequestDto(
                 client_action_id: actionId,
@@ -920,6 +1117,29 @@ final class MobileSyncStore: ObservableObject {
                     self.pendingRetryActionIds.removeValue(forKey: busyKey)
                     self.unpairLocalDevice()
                     self.showToast("Thiết bị đã bị thu hồi quyền truy cập từ PC.", tone: "red")
+                    return
+                }
+                if self.isCloudflareHtmlOrGatewayError(statusCode: statusCode, response: resp, data: data)
+                    || (ep.isCloudflare && statusCode == 404) {
+                    if !isConflictRetry && ep.isCloudflare && await self.refreshCloudflareEndpointFromDiscoveryIfNeeded() {
+                        handedOffToRetry = true
+                        self.busyActionKeys.remove(busyKey)
+                        self.activeCommandTasks.removeValue(forKey: busyKey)
+                        self.dispatchCommandInternal(
+                            busyKey: busyKey,
+                            action: action,
+                            payload: payload,
+                            successToast: successToast,
+                            isConflictRetry: true,
+                            onError: onError,
+                            onResponse: onResponse
+                        )
+                        return
+                    }
+                    let errMsg = "Cloudflare Tunnel tạm ngắt hoặc sai khóa (HTTP \(statusCode)). Hãy mở PC và thử lại."
+                    Haptics.notifyWarning()
+                    self.showToast(errMsg, tone: "red")
+                    onError?(errMsg)
                     return
                 }
                 let decoded = try await Task.detached(priority: .userInitiated) {
@@ -1041,10 +1261,27 @@ final class MobileSyncStore: ObservableObject {
                 }
             } catch let urlErr as URLError {
                 if !Task.isCancelled {
+                    if !isConflictRetry && ep.isCloudflare && await self.refreshCloudflareEndpointFromDiscoveryIfNeeded() {
+                        handedOffToRetry = true
+                        self.busyActionKeys.remove(busyKey)
+                        self.activeCommandTasks.removeValue(forKey: busyKey)
+                        self.dispatchCommandInternal(
+                            busyKey: busyKey,
+                            action: action,
+                            payload: payload,
+                            successToast: successToast,
+                            isConflictRetry: true,
+                            onError: onError,
+                            onResponse: onResponse
+                        )
+                        return
+                    }
                     Haptics.notifyWarning()
                     let errMsg = urlErr.code == .appTransportSecurityRequiresSecureConnection
                         ? "Lỗi ATS khi gửi lệnh tới PC."
-                        : "Lỗi mạng Tailscale tới PC (URLError \(urlErr.code.rawValue))."
+                        : (ep.isCloudflare
+                            ? "Lỗi mạng Cloudflare Tunnel tới PC (URLError \(urlErr.code.rawValue))."
+                            : "Lỗi mạng Tailscale tới PC (URLError \(urlErr.code.rawValue)).")
                     self.showToast(errMsg, tone: "red")
                     onError?(errMsg)
                 }
@@ -1389,13 +1626,39 @@ final class MobileSyncStore: ObservableObject {
         return URL(string: "\(ep.httpBaseURL)\(att.download_url)\(sep)token=\(encToken)")
     }
 
+    /// Loads a step image attachment via authenticated `URLRequest` (`Authorization` + `X-Bridge-Tunnel-Key`) with memory cache.
+    func loadAuthenticatedAttachmentImage(_ att: MobileStepAttachmentDto) async -> UIImage? {
+        guard let ep = endpoint, !att.download_url.isEmpty else { return nil }
+        let cacheKey = "\(ep.httpBaseURL)\(att.download_url)"
+        if let cached = attachmentImageCache[cacheKey] {
+            return cached
+        }
+        guard let url = stepAttachmentURL(att) else { return nil }
+        var req = URLRequest(url: url)
+        applyAuthHeaders(&req, endpoint: ep)
+        do {
+            let (data, resp) = try await urlSession.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let img = UIImage(data: data) else {
+                return nil
+            }
+            if attachmentImageCache.count > 40 {
+                attachmentImageCache.removeAll()
+            }
+            attachmentImageCache[cacheKey] = img
+            return img
+        } catch {
+            return nil
+        }
+    }
+
     /// Downloads a step attachment generated by Carbon (`npm run dev` output, screenshot, WAV, log, etc.) to a local temp URL for Share/Save.
     func downloadStepAttachmentToTemp(_ att: MobileStepAttachmentDto) async throws -> URL {
         guard let ep = endpoint, let url = stepAttachmentURL(att) else {
             throw URLError(.badURL)
         }
         var req = URLRequest(url: url)
-        req.setValue("Bearer \(ep.token)", forHTTPHeaderField: "Authorization")
+        applyAuthHeaders(&req, endpoint: ep)
         let (data, resp) = try await urlSession.data(for: req)
         guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw URLError(.badServerResponse)

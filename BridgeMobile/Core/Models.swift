@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // MARK: - Connection & Pairing Models
@@ -8,6 +9,9 @@ struct PairingQRPayload: Equatable, Codable {
     var nonce: String
     var pin: String
     var pcName: String
+    var mode: String = "tailscale"
+    var scheme: String = "http"
+    var tunnelKey: String = ""
 
     static func parse(from rawURL: String) -> PairingQRPayload? {
         guard let comps = URLComponents(string: rawURL.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -21,11 +25,26 @@ struct PairingQRPayload: Equatable, Codable {
             return (item.name.lowercased(), val)
         })
         guard let host = items["host"], !host.isEmpty else { return nil }
-        let port = Int(items["port"] ?? "47821") ?? 47821
+        let modeRaw = (items["m"] ?? items["mode"] ?? "").lowercased()
+        let isCf = modeRaw == "cf" || modeRaw == "cloudflare" || host.lowercased().hasSuffix(".trycloudflare.com")
+        let mode = isCf ? "cloudflare" : "tailscale"
+        let resolvedScheme = (items["scheme"]?.lowercased() == "https" || isCf) ? "https" : "http"
+        let defaultPort = isCf ? 443 : 47821
+        let port = Int(items["port"] ?? "\(defaultPort)") ?? defaultPort
         let nonce = items["nonce"] ?? ""
         let pin = (items["pin"] ?? "").replacingOccurrences(of: "-", with: "")
         let pc = items["pc"] ?? "Windows PC"
-        return PairingQRPayload(host: host, port: port, nonce: nonce, pin: pin, pcName: pc)
+        let tk = (items["tk"] ?? items["tunnel_key"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return PairingQRPayload(
+            host: host,
+            port: port,
+            nonce: nonce,
+            pin: pin,
+            pcName: pc,
+            mode: mode,
+            scheme: resolvedScheme,
+            tunnelKey: tk
+        )
     }
 }
 
@@ -38,13 +57,199 @@ struct PairedEndpointConfig: Codable, Equatable {
     var ntfyServer: String
     var ntfyTopic: String
     var serverBootId: String?
+    var mode: String
+    var scheme: String
+    var tunnelKey: String
+    var discoveryTopic: String
+    var discoveryServer: String
+
+    init(
+        host: String,
+        port: Int,
+        token: String,
+        deviceId: String,
+        pcName: String,
+        ntfyServer: String,
+        ntfyTopic: String,
+        serverBootId: String? = nil,
+        mode: String = "tailscale",
+        scheme: String = "http",
+        tunnelKey: String = "",
+        discoveryTopic: String = "",
+        discoveryServer: String = ""
+    ) {
+        self.host = host
+        self.port = port
+        self.token = token
+        self.deviceId = deviceId
+        self.pcName = pcName
+        self.ntfyServer = ntfyServer
+        self.ntfyTopic = ntfyTopic
+        self.serverBootId = serverBootId
+        self.mode = mode
+        self.scheme = scheme
+        self.tunnelKey = tunnelKey
+        self.discoveryTopic = discoveryTopic
+        self.discoveryServer = discoveryServer
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.host = try c.decode(String.self, forKey: .host)
+        self.port = try c.decode(Int.self, forKey: .port)
+        self.token = try c.decode(String.self, forKey: .token)
+        self.deviceId = try c.decode(String.self, forKey: .deviceId)
+        self.pcName = try c.decode(String.self, forKey: .pcName)
+        self.ntfyServer = (try? c.decodeIfPresent(String.self, forKey: .ntfyServer)) ?? "https://ntfy.sh"
+        self.ntfyTopic = (try? c.decodeIfPresent(String.self, forKey: .ntfyTopic)) ?? ""
+        self.serverBootId = try? c.decodeIfPresent(String.self, forKey: .serverBootId)
+        self.mode = (try? c.decodeIfPresent(String.self, forKey: .mode)) ?? "tailscale"
+        self.scheme = (try? c.decodeIfPresent(String.self, forKey: .scheme)) ?? "http"
+        self.tunnelKey = (try? c.decodeIfPresent(String.self, forKey: .tunnelKey)) ?? ""
+        self.discoveryTopic = (try? c.decodeIfPresent(String.self, forKey: .discoveryTopic)) ?? ""
+        self.discoveryServer = (try? c.decodeIfPresent(String.self, forKey: .discoveryServer)) ?? ""
+    }
+
+    var isCloudflare: Bool {
+        mode.lowercased() == "cloudflare" || scheme.lowercased() == "https"
+    }
 
     var httpBaseURL: String {
-        "http://\(host):\(port)"
+        if scheme.lowercased() == "https" {
+            if port == 443 || port <= 0 {
+                return "https://\(host)"
+            }
+            return "https://\(host):\(port)"
+        }
+        return "http://\(host):\(port)"
     }
 
     var wsBaseURL: String {
-        "ws://\(host):\(port)"
+        if scheme.lowercased() == "https" {
+            if port == 443 || port <= 0 {
+                return "wss://\(host)"
+            }
+            return "wss://\(host):\(port)"
+        }
+        return "ws://\(host):\(port)"
+    }
+
+    var displayEndpoint: String {
+        if scheme.lowercased() == "https" {
+            return "https://\(host)"
+        }
+        return "\(host):\(port)"
+    }
+}
+
+struct DiscoveredTunnelEndpoint: Codable, Equatable {
+    var v: Int
+    var host: String
+    var scheme: String
+    var port: Int
+    var ts: Int64
+    var boot: String
+}
+
+enum TunnelDiscoveryCrypto {
+    private static func hexDecode(_ str: String) -> [UInt8]? {
+        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count % 2 == 0 else { return nil }
+        let chars = Array(trimmed.utf8)
+        var out: [UInt8] = []
+        out.reserveCapacity(chars.count / 2)
+        func nibble(_ c: UInt8) -> UInt8? {
+            switch c {
+            case 48...57: return c - 48
+            case 97...102: return c - 87
+            case 65...70: return c - 55
+            default: return nil
+            }
+        }
+        var i = 0
+        while i < chars.count {
+            guard let hi = nibble(chars[i]), let lo = nibble(chars[i + 1]) else { return nil }
+            out.append((hi << 4) | lo)
+            i += 2
+        }
+        return out
+    }
+
+    private static func hexLower(_ bytes: [UInt8]) -> String {
+        let digits = Array("0123456789abcdef".utf8)
+        var out = Data(capacity: bytes.count * 2)
+        for b in bytes {
+            out.append(digits[Int(b >> 4)])
+            out.append(digits[Int(b & 0x0f)])
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    private static func constantTimeEq(_ a: String, _ b: String) -> Bool {
+        let ab = Array(a.utf8)
+        let bb = Array(b.utf8)
+        guard ab.count == bb.count else { return false }
+        var diff: UInt8 = 0
+        for i in 0..<ab.count {
+            diff |= ab[i] ^ bb[i]
+        }
+        return diff == 0
+    }
+
+    private static func isSafeTunnelHost(_ host: String) -> Bool {
+        let h = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard h.count >= 8 && h.count <= 120 else { return false }
+        if h.contains("..") || h == "api.trycloudflare.com" { return false }
+        if h.hasPrefix(".") || h.hasSuffix(".") || h.hasPrefix("-") || h.hasSuffix("-") { return false }
+        return h.utf8.allSatisfy { b in
+            (b >= 48 && b <= 57) || (b >= 97 && b <= 122) || b == 45 || b == 46
+        }
+    }
+
+    /// Decrypts and HMAC-SHA256 verifies a `BTUN1.<nonce_hex>.<ct_hex>.<tag_hex>` envelope
+    /// bit-for-bit compatible with Rust `src/mobile_sync/tunnel.rs`.
+    static func decryptDiscoveryRecord(tunnelKey: String, envelope: String) -> DiscoveredTunnelEndpoint? {
+        let cleanKey = tunnelKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cleanKey.count >= 16 else { return nil }
+        let parts = envelope.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ".").map(String.init)
+        guard parts.count == 4, parts[0] == "BTUN1" else { return nil }
+        let nonceHex = parts[1]
+        let ctHex = parts[2]
+        let tagHex = parts[3].lowercased()
+        guard nonceHex.count == 32, tagHex.count == 64 else { return nil }
+
+        let symKey = SymmetricKey(data: Data(cleanKey.utf8))
+        let macInput = "BTUN1.\(nonceHex).\(ctHex)"
+        let computedMac = HMAC<SHA256>.authenticationCode(for: Data(macInput.utf8), using: symKey)
+        let expectedTag = hexLower(Array(computedMac))
+        guard constantTimeEq(expectedTag, tagHex) else { return nil }
+
+        guard let ctBytes = hexDecode(ctHex) else { return nil }
+        var ptBytes: [UInt8] = []
+        ptBytes.reserveCapacity(ctBytes.count)
+        let nonceBytes = Array(nonceHex.utf8)
+        let prefixBytes = Array("enc|".utf8)
+        var offset = 0
+        var counter: UInt32 = 0
+        while offset < ctBytes.count {
+            var msg = Data()
+            msg.append(contentsOf: prefixBytes)
+            msg.append(contentsOf: nonceBytes)
+            msg.append(0x7c) // '|'
+            withUnsafeBytes(of: counter.bigEndian) { msg.append(contentsOf: $0) }
+            let block = Array(HMAC<SHA256>.authenticationCode(for: msg, using: symKey))
+            let take = min(ctBytes.count - offset, 32)
+            for i in 0..<take {
+                ptBytes.append(ctBytes[offset + i] ^ block[i])
+            }
+            offset += take
+            counter &+= 1
+        }
+        guard let rec = try? JSONDecoder().decode(DiscoveredTunnelEndpoint.self, from: Data(ptBytes)) else {
+            return nil
+        }
+        guard isSafeTunnelHost(rec.host) else { return nil }
+        return rec
     }
 }
 
@@ -60,6 +265,13 @@ struct PairHandshakeDto: Codable {
     var server_boot_id: String?
     var tailscale_ip: String?
     var port: Int?
+    var sync_mode: String?
+    var public_scheme: String?
+    var public_host: String?
+    var public_port: Int?
+    var tunnel_key: String?
+    var discovery_topic: String?
+    var discovery_server: String?
     var ntfy_server: String?
     var ntfy_topic: String?
     var seq_id: UInt64?

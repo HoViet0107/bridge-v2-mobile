@@ -1333,38 +1333,17 @@ private struct WorkflowTimelineStepRow: View {
 
             ForEach(step.attachments) { att in
                 VStack(alignment: .leading, spacing: 6) {
-                    if att.media_kind == "image", let imgUrl = store.stepAttachmentURL(att) {
+                    if att.media_kind == "image" {
                         Button {
                             BridgeTheme.tapLight()
                             onPreviewAttachment(att)
                         } label: {
-                            AsyncImage(url: imgUrl) { phase in
-                                switch phase {
-                                case .success(let image):
-                                    image
-                                        .resizable()
-                                        .scaledToFit()
-                                        .frame(maxHeight: 190)
-                                        .frame(maxWidth: .infinity)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                                case .failure:
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "photo")
-                                        Text("Chạm để mở ảnh \(att.file_name)")
-                                            .font(.system(size: 12))
-                                    }
-                                    .foregroundColor(BridgeTheme.primaryBlue)
-                                    .padding(10)
-                                default:
-                                    HStack(spacing: 8) {
-                                        ProgressView().controlSize(.small)
-                                        Text("Đang tải ảnh kết quả...")
-                                            .font(.system(size: 11.5))
-                                            .foregroundColor(BridgeTheme.textMuted)
-                                    }
-                                    .padding(10)
-                                }
-                            }
+                            AuthenticatedStepImageView(
+                                store: store,
+                                attachment: att,
+                                maxHeight: 190
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
                         }
                         .buttonStyle(.plain)
                     }
@@ -1614,35 +1593,76 @@ private struct AttachmentShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
+private struct AuthenticatedStepImageView: View {
+    @ObservedObject var store: MobileSyncStore
+    let attachment: MobileStepAttachmentDto
+    var maxHeight: CGFloat? = nil
+    @State private var uiImage: UIImage? = nil
+    @State private var didFail: Bool = false
+
+    var body: some View {
+        Group {
+            if let uiImage {
+                if let maxHeight {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxHeight: maxHeight)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFit()
+                }
+            } else if didFail {
+                HStack(spacing: 6) {
+                    Image(systemName: "photo")
+                    Text("Không thể tải ảnh \(attachment.file_name)")
+                        .font(.system(size: 12))
+                }
+                .foregroundColor(BridgeTheme.primaryBlue)
+                .padding(10)
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Đang tải ảnh kết quả...")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(BridgeTheme.textMuted)
+                }
+                .padding(10)
+            }
+        }
+        .task(id: attachment.download_url) {
+            didFail = false
+            uiImage = nil
+            if let loaded = await store.loadAuthenticatedAttachmentImage(attachment) {
+                uiImage = loaded
+            } else {
+                didFail = true
+            }
+        }
+    }
+}
+
 private struct StepAttachmentPreviewSheet: View {
     @ObservedObject var store: MobileSyncStore
     let attachment: MobileStepAttachmentDto
     let onShare: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer? = nil
+    @State private var mediaError: String = ""
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 14) {
-                if let url = store.stepAttachmentURL(attachment) {
+                if store.stepAttachmentURL(attachment) != nil {
                     if attachment.media_kind == "image" {
                         ScrollView([.horizontal, .vertical]) {
-                            AsyncImage(url: url) { phase in
-                                switch phase {
-                                case .success(let image):
-                                    image
-                                        .resizable()
-                                        .scaledToFit()
-                                        .padding(12)
-                                case .failure:
-                                    Text("Không thể hiển thị ảnh.")
-                                        .foregroundColor(BridgeTheme.dangerRed)
-                                        .padding(24)
-                                default:
-                                    ProgressView("Đang tải ảnh...")
-                                        .padding(24)
-                                }
-                            }
+                            AuthenticatedStepImageView(
+                                store: store,
+                                attachment: attachment
+                            )
+                            .padding(12)
                         }
                     } else if attachment.media_kind == "audio" || attachment.media_kind == "video" {
                         VStack(spacing: 12) {
@@ -1651,18 +1671,30 @@ private struct StepAttachmentPreviewSheet: View {
                                     .frame(maxWidth: .infinity, minHeight: attachment.media_kind == "audio" ? 180 : 320)
                                     .clipShape(RoundedRectangle(cornerRadius: 12))
                                     .padding(.horizontal, 14)
+                            } else if !mediaError.isEmpty {
+                                Text(mediaError)
+                                    .font(.system(size: 13))
+                                    .foregroundColor(BridgeTheme.dangerRed)
+                                    .multilineTextAlignment(.center)
+                                    .padding(24)
                             } else {
-                                ProgressView("Đang chuẩn bị trình phát...")
+                                ProgressView("Đang tải tệp phát an toàn...")
                                     .padding(24)
                             }
                             Text("\(attachment.file_name) · \(attachment.size_label)")
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundColor(BridgeTheme.textSecondary)
                         }
-                        .onAppear {
-                            let av = AVPlayer(url: url)
-                            self.player = av
-                            av.play()
+                        .task(id: attachment.download_url) {
+                            mediaError = ""
+                            do {
+                                let localURL = try await store.downloadStepAttachmentToTemp(attachment)
+                                let av = AVPlayer(url: localURL)
+                                self.player = av
+                                av.play()
+                            } catch {
+                                mediaError = "Không tải được tệp media: \(error.localizedDescription)"
+                            }
                         }
                         .onDisappear {
                             player?.pause()

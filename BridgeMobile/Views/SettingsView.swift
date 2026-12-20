@@ -44,7 +44,7 @@ struct SettingsView: View {
                                         .foregroundColor(BridgeTheme.textPrimary)
                                     HStack(spacing: 5) {
                                         Circle().fill(conn.dot).frame(width: 7, height: 7)
-                                        Text(store.endpoint.map { "\(conn.label) · \($0.host):\($0.port)" } ?? conn.label)
+                                        Text(store.endpoint.map { "\(conn.label) · \($0.displayEndpoint)" } ?? conn.label)
                                             .font(.system(size: 12, weight: .semibold))
                                             .foregroundColor(conn.fg)
                                     }
@@ -93,7 +93,7 @@ struct SettingsView: View {
                                 icon: "arrow.triangle.2.circlepath.circle",
                                 tint: BridgeTheme.primaryBlue,
                                 title: "2. Kết nối & Đồng bộ",
-                                subtitle: "Tailscale QR, Thông báo đẩy, Hạn mức 5h/Tuần",
+                                subtitle: "Cloudflare Tunnel (HTTPS) / Tailscale, Thông báo đẩy",
                                 destination: Settings02ConnectionsView(store: store)
                             )
                             Divider().padding(.leading, 48)
@@ -413,12 +413,13 @@ struct Settings02ConnectionsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 BridgeCard {
-                    Text("Ghép đôi PC qua Tailscale")
+                    let isCf = store.endpoint?.isCloudflare == true
+                    Text(isCf ? "Ghép đôi PC qua Cloudflare Tunnel (Không cần VPN)" : "Ghép đôi PC qua Tailscale")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(BridgeTheme.textPrimary)
 
                     if let ep = store.endpoint {
-                        Text("IP: \(ep.host):\(ep.port)")
+                        Text(isCf ? "Đường hầm: \(ep.displayEndpoint)" : "IP: \(ep.displayEndpoint)")
                             .font(.system(size: 13, design: .monospaced))
                             .foregroundStyle(BridgeTheme.textSecondary)
 
@@ -427,7 +428,7 @@ struct Settings02ConnectionsView: View {
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(BridgeTheme.emerald)
                         } else {
-                            Text("● Đang tự động duy trì đường hầm Tailscale")
+                            Text(isCf ? "● Đang tự động tìm & nối lại Cloudflare Tunnel" : "● Đang tự động duy trì đường hầm Tailscale")
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(BridgeTheme.amber)
                         }

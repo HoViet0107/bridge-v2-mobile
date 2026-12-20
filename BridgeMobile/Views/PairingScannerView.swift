@@ -9,6 +9,9 @@ struct PairingScannerView: View {
     @State private var manualHost: String = ""
     @State private var manualPort: String = "47821"
     @State private var manualPin: String = ""
+    @State private var manualTunnelKey: String = ""
+    @State private var manualMode: String = "tailscale"
+    @State private var manualScheme: String = "http"
     @State private var parsedNonce: String = ""
     @State private var cameraAuthorized: Bool = false
     @State private var lastScannedRaw: String = ""
@@ -71,7 +74,7 @@ struct PairingScannerView: View {
                                     Text("Đang ghép với: \(ep.pcName)")
                                         .font(.system(size: 14, weight: .bold))
                                         .foregroundColor(BridgeTheme.textPrimary)
-                                    Text("\(conn.label) · \(ep.host):\(ep.port)")
+                                    Text("\(conn.label) · \(ep.displayEndpoint)")
                                         .font(.system(size: 12, design: .monospaced))
                                         .foregroundColor(conn.fg)
                                 }
@@ -82,16 +85,16 @@ struct PairingScannerView: View {
 
                     // Manual Tailscale Host + PIN Pairing Form (Light Theme)
                     BridgeCard(background: BridgeTheme.bgSurface) {
-                        Text("Ghép nối bằng IP Tailscale & Mã PIN")
+                        Text("Ghép nối bằng Cloudflare HTTPS / IP Tailscale & Mã PIN")
                             .font(.system(size: 15, weight: .bold))
                             .foregroundColor(BridgeTheme.textPrimary)
 
                         VStack(alignment: .leading, spacing: 10) {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("Địa chỉ IP Tailscale của PC")
+                                Text("Địa chỉ PC (URL Cloudflare, URI QR hoặc IP Tailscale)")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundColor(BridgeTheme.textSecondary)
-                                TextField("Ví dụ: 100.80.12.34", text: $manualHost)
+                                TextField("https://xxxx.trycloudflare.com hoặc 100.80.12.34", text: $manualHost)
                                     .keyboardType(.URL)
                                     .textInputAutocapitalization(.never)
                                     .disableAutocorrection(true)
@@ -99,6 +102,23 @@ struct PairingScannerView: View {
                                     .padding(11)
                                     .background(RoundedRectangle(cornerRadius: 10).fill(BridgeTheme.bgSubtle))
                                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(BridgeTheme.borderSubtle, lineWidth: 1))
+                            }
+
+                            if manualHost.lowercased().contains("trycloudflare.com")
+                                || manualHost.lowercased().hasPrefix("https://")
+                                || !manualTunnelKey.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Khóa bảo mật Tunnel (X-Bridge-Tunnel-Key)")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(BridgeTheme.textSecondary)
+                                    TextField("Tự điền khi quét QR hoặc dán URI ghép đôi", text: $manualTunnelKey)
+                                        .textInputAutocapitalization(.never)
+                                        .disableAutocorrection(true)
+                                        .font(.system(size: 12.5, design: .monospaced))
+                                        .padding(11)
+                                        .background(RoundedRectangle(cornerRadius: 10).fill(BridgeTheme.bgSubtle))
+                                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(BridgeTheme.borderSubtle, lineWidth: 1))
+                                }
                             }
 
                             HStack(spacing: 10) {
@@ -136,7 +156,8 @@ struct PairingScannerView: View {
                             style: .primaryBlue,
                             isBusy: store.isActionBusy("pair_pc"),
                             isEnabled: !manualHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                && !manualPin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                && (!manualPin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                    || manualHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("bridgemobile://")),
                             fullWidth: true
                         ) {
                             Task {
@@ -145,7 +166,10 @@ struct PairingScannerView: View {
                                     host: manualHost.trimmingCharacters(in: .whitespacesAndNewlines),
                                     port: portNum,
                                     pin: manualPin.trimmingCharacters(in: .whitespacesAndNewlines),
-                                    nonce: parsedNonce
+                                    nonce: parsedNonce,
+                                    scheme: manualScheme,
+                                    mode: manualMode,
+                                    tunnelKey: manualTunnelKey.trimmingCharacters(in: .whitespacesAndNewlines)
                                 )
                             }
                         }
@@ -177,6 +201,9 @@ struct PairingScannerView: View {
                 if let ep = store.endpoint {
                     manualHost = ep.host
                     manualPort = "\(ep.port)"
+                    manualMode = ep.mode
+                    manualScheme = ep.scheme
+                    manualTunnelKey = ep.tunnelKey
                 }
                 checkCameraPermission()
             }
@@ -206,6 +233,9 @@ struct PairingScannerView: View {
         manualPort = "\(parsed.port)"
         manualPin = parsed.pin
         parsedNonce = parsed.nonce
+        manualMode = parsed.mode
+        manualScheme = parsed.scheme
+        manualTunnelKey = parsed.tunnelKey
 
         let isLoopbackQR = (parsed.host == "127.0.0.1" || parsed.host.lowercased() == "localhost")
         if !isLoopbackQR {
@@ -216,7 +246,7 @@ struct PairingScannerView: View {
 
         let targetHost = manualHost.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !targetHost.isEmpty else {
-            store.showToast("Đã nhận mã PIN từ QR. Hãy nhập IP Tailscale của máy tính (100.x.y.z) rồi bấm Ghép nối.", tone: "blue")
+            store.showToast("Đã nhận mã PIN từ QR. Hãy nhập IP Tailscale hoặc URL Cloudflare rồi bấm Ghép nối.", tone: "blue")
             return
         }
 
@@ -225,7 +255,10 @@ struct PairingScannerView: View {
                 host: targetHost,
                 port: parsed.port,
                 pin: parsed.pin,
-                nonce: parsed.nonce
+                nonce: parsed.nonce,
+                scheme: parsed.scheme,
+                mode: parsed.mode,
+                tunnelKey: parsed.tunnelKey
             )
         }
     }
