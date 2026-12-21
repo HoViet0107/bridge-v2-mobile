@@ -897,6 +897,14 @@ struct InteractionThreadDetailView: View {
                                     BridgeTheme.tapLight()
                                     store.chatMode = modeId
                                     store.askCodexForPlan = (modeId == "plan")
+                                    if modeId == "survey" {
+                                        store.surveyTarget = "auto"
+                                        store.dispatchCommand(
+                                            busyKey: "survey_target",
+                                            action: "v31_set_survey_target",
+                                            payload: ["survey_target": .string("auto")]
+                                        )
+                                    }
                                 } label: {
                                     Text(modeTitle)
                                         .font(.system(size: 11.5, weight: .bold))
@@ -993,6 +1001,14 @@ struct InteractionThreadDetailView: View {
                             BridgeTheme.tapLight()
                             store.chatMode = sug
                             store.askCodexForPlan = (sug == "plan")
+                            if sug == "survey" {
+                                store.surveyTarget = "auto"
+                                store.dispatchCommand(
+                                    busyKey: "survey_target",
+                                    action: "v31_set_survey_target",
+                                    payload: ["survey_target": .string("auto")]
+                                )
+                            }
                         }
                         .font(.system(size: 11.5, weight: .bold))
                         .foregroundColor(.white)
@@ -1700,6 +1716,26 @@ struct PlanReviewDetailSheet: View {
                                     .padding(8)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .background(RoundedRectangle(cornerRadius: 8).fill(BridgeTheme.bgSubtle))
+                                }
+                            }
+                        }
+                    }
+
+                    if !plan.acceptance_scenario_vi.isEmpty || !plan.acceptance_mode.isEmpty {
+                        BridgeCard(background: BridgeTheme.primaryBlueSoft, border: BridgeTheme.primaryBlueBorder) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(plan.acceptance_mode == "dev_video"
+                                    ? "Nghiệm thu thực tế: Chạy dev + video mẫu (Carbon)"
+                                    : (plan.acceptance_mode == "dev_only"
+                                        ? "Nghiệm thu thực tế: Chạy dev không cần video (Carbon)"
+                                        : "Nghiệm thu kỹ thuật: Không cần chạy npm run dev"))
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(BridgeTheme.primaryBlue)
+                                if !plan.acceptance_scenario_vi.isEmpty {
+                                    Text(plan.acceptance_scenario_vi)
+                                        .font(.system(size: 12))
+                                        .foregroundColor(BridgeTheme.textPrimary)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
                         }

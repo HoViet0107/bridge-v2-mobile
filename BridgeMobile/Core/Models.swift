@@ -678,6 +678,8 @@ struct MobilePlanCardDto: Codable, Equatable {
     var raw_plan_markdown: String
     var complexity: String
     var risk_level: String
+    var acceptance_mode: String
+    var acceptance_scenario_vi: String
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -698,6 +700,8 @@ struct MobilePlanCardDto: Codable, Equatable {
         self.raw_plan_markdown = (try? c.decode(String.self, forKey: .raw_plan_markdown)) ?? ""
         self.complexity = (try? c.decode(String.self, forKey: .complexity)) ?? ""
         self.risk_level = (try? c.decode(String.self, forKey: .risk_level)) ?? ""
+        self.acceptance_mode = (try? c.decodeIfPresent(String.self, forKey: .acceptance_mode)) ?? ""
+        self.acceptance_scenario_vi = (try? c.decodeIfPresent(String.self, forKey: .acceptance_scenario_vi)) ?? ""
     }
 }
 
@@ -1830,6 +1834,7 @@ struct MobileWorkflowsDto: Codable, Equatable {
     var v31_quality_reports: [V31QualityReportDto]
     var v31_luna_runtime_available: Bool
     var v31_workflow_commit_eligible: Bool
+    var workflow_acceptance: MobileWorkflowAcceptanceDto?
 
     init(
         control_state: String,
@@ -1890,7 +1895,8 @@ struct MobileWorkflowsDto: Codable, Equatable {
         v31_codex_proposals: [V31CodexProposalDto] = [],
         v31_quality_reports: [V31QualityReportDto] = [],
         v31_luna_runtime_available: Bool = false,
-        v31_workflow_commit_eligible: Bool = false
+        v31_workflow_commit_eligible: Bool = false,
+        workflow_acceptance: MobileWorkflowAcceptanceDto? = nil
     ) {
         self.control_state = control_state
         self.control_label = control_label
@@ -1951,6 +1957,7 @@ struct MobileWorkflowsDto: Codable, Equatable {
         self.v31_quality_reports = v31_quality_reports
         self.v31_luna_runtime_available = v31_luna_runtime_available
         self.v31_workflow_commit_eligible = v31_workflow_commit_eligible
+        self.workflow_acceptance = workflow_acceptance
     }
 
     init(from decoder: Decoder) throws {
@@ -2016,6 +2023,7 @@ struct MobileWorkflowsDto: Codable, Equatable {
         self.v31_quality_reports = (try? c.decode([V31QualityReportDto].self, forKey: .v31_quality_reports)) ?? []
         self.v31_luna_runtime_available = (try? c.decode(Bool.self, forKey: .v31_luna_runtime_available)) ?? false
         self.v31_workflow_commit_eligible = (try? c.decode(Bool.self, forKey: .v31_workflow_commit_eligible)) ?? false
+        self.workflow_acceptance = try? c.decodeIfPresent(MobileWorkflowAcceptanceDto.self, forKey: .workflow_acceptance)
     }
 
     static let empty = MobileWorkflowsDto(
@@ -2048,6 +2056,52 @@ struct MobileWorkflowsDto: Codable, Equatable {
         tasks: [],
         active_task_steps: []
     )
+}
+
+struct MobileAcceptanceVideoOptionDto: Codable, Equatable, Identifiable {
+    var video_id: String
+    var label: String
+    var path_hint: String
+    var id: String { video_id }
+}
+
+struct MobileWorkflowAcceptanceDto: Codable, Equatable {
+    var visible: Bool
+    var root_task_id: String
+    var last_step_task_id: String
+    var acceptance_mode: String
+    var scenario_vi: String
+    var selected_video_id: String
+    var video_options: [MobileAcceptanceVideoOptionDto]
+    var status: String
+    var active_slot_label: String
+    var progress_line: String
+    var report_markdown: String
+    var verdict_summary_vi: String
+    var evidence_files_count: Int
+    var tested_video_label: String
+    var updated_at_label: String
+    var user_accepted: Bool
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.visible = (try? c.decodeIfPresent(Bool.self, forKey: .visible)) ?? false
+        self.root_task_id = (try? c.decodeIfPresent(String.self, forKey: .root_task_id)) ?? ""
+        self.last_step_task_id = (try? c.decodeIfPresent(String.self, forKey: .last_step_task_id)) ?? ""
+        self.acceptance_mode = (try? c.decodeIfPresent(String.self, forKey: .acceptance_mode)) ?? "no_dev"
+        self.scenario_vi = (try? c.decodeIfPresent(String.self, forKey: .scenario_vi)) ?? ""
+        self.selected_video_id = (try? c.decodeIfPresent(String.self, forKey: .selected_video_id)) ?? "v0_0000"
+        self.video_options = (try? c.decodeIfPresent([MobileAcceptanceVideoOptionDto].self, forKey: .video_options)) ?? []
+        self.status = (try? c.decodeIfPresent(String.self, forKey: .status)) ?? "idle"
+        self.active_slot_label = (try? c.decodeIfPresent(String.self, forKey: .active_slot_label)) ?? "Carbon"
+        self.progress_line = (try? c.decodeIfPresent(String.self, forKey: .progress_line)) ?? ""
+        self.report_markdown = (try? c.decodeIfPresent(String.self, forKey: .report_markdown)) ?? ""
+        self.verdict_summary_vi = (try? c.decodeIfPresent(String.self, forKey: .verdict_summary_vi)) ?? ""
+        self.evidence_files_count = (try? c.decodeIfPresent(Int.self, forKey: .evidence_files_count)) ?? 0
+        self.tested_video_label = (try? c.decodeIfPresent(String.self, forKey: .tested_video_label)) ?? ""
+        self.updated_at_label = (try? c.decodeIfPresent(String.self, forKey: .updated_at_label)) ?? ""
+        self.user_accepted = (try? c.decodeIfPresent(Bool.self, forKey: .user_accepted)) ?? false
+    }
 }
 
 struct MobileTaskSummaryDto: Codable, Equatable, Identifiable {

@@ -514,6 +514,11 @@ struct WorkflowDetailTimelineView: View {
                             // 1. Clean Top Progress + Auto/Manual Bar (Zero banner / hunk clutter!)
                             topOverviewAndControlCard(proxy: proxy)
 
+                            // 1b. Codex-Planned Final Workflow Acceptance & Real Carbon Verification Card
+                            if let acc = wf.workflow_acceptance, acc.visible {
+                                WorkflowAcceptanceCardView(store: store, acc: acc)
+                            }
+
                             // 2. Clean Vertical Step Timeline — One Unified Box Per Step!
                             VStack(alignment: .leading, spacing: 10) {
                                 Text("Lộ trình các bước (\(wf.original_steps.count))")
@@ -2418,6 +2423,196 @@ private struct PlanAdjustmentSheetView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Hủy") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Codex-Planned Workflow Acceptance & Real Carbon Dev Testing Card
+
+private struct WorkflowAcceptanceCardView: View {
+    @ObservedObject var store: MobileSyncStore
+    let acc: MobileWorkflowAcceptanceDto
+    @State private var showReport: Bool = false
+
+    private var statusInfo: (label: String, tone: String) {
+        if acc.user_accepted { return ("Đã nghiệm thu", "green") }
+        switch acc.status {
+        case "running": return ("Đang kiểm thử...", "blue")
+        case "passed": return ("Đạt kiểm thử", "green")
+        case "failed": return ("Chưa đạt", "red")
+        case "needs_review": return ("Cần xem lại", "amber")
+        default: return ("Chờ nghiệm thu", "amber")
+        }
+    }
+
+    var body: some View {
+        let info = statusInfo
+        let borderColor: Color = (acc.user_accepted || acc.status == "passed")
+            ? BridgeTheme.emeraldBorder
+            : (acc.status == "failed" ? BridgeTheme.dangerBorder : BridgeTheme.primaryBlueBorder)
+        let bgColor: Color = (acc.user_accepted || acc.status == "passed")
+            ? BridgeTheme.emeraldSoft
+            : (acc.status == "failed" ? BridgeTheme.dangerSoft : BridgeTheme.primaryBlueSoft)
+
+        BridgeCard(background: bgColor, border: borderColor) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Nghiệm thu & Kiểm thử (Carbon)")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(BridgeTheme.textPrimary)
+                    if !acc.updated_at_label.isEmpty {
+                        Text("Cập nhật \(acc.updated_at_label) · \(acc.active_slot_label)")
+                            .font(.system(size: 11))
+                            .foregroundColor(BridgeTheme.textMuted)
+                    }
+                }
+                Spacer()
+                WrappingStepStatusBadge(label: info.label, tone: info.tone)
+            }
+
+            if !acc.scenario_vi.isEmpty {
+                Text(acc.scenario_vi)
+                    .font(.system(size: 12))
+                    .foregroundColor(BridgeTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if acc.acceptance_mode == "dev_video" {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Video mẫu nhẹ CPU để Carbon kiểm thử:")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(BridgeTheme.textPrimary)
+                    ForEach(acc.video_options) { opt in
+                        let selected = acc.selected_video_id == opt.video_id
+                        Button {
+                            BridgeTheme.tapLight()
+                            store.dispatchCommand(
+                                busyKey: "acc_vid_\(acc.root_task_id)",
+                                action: "streamlined_select_acceptance_video",
+                                payload: [
+                                    "task_id": .string(acc.root_task_id),
+                                    "video_id": .string(opt.video_id)
+                                ]
+                            )
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                                    .font(.system(size: 15))
+                                    .foregroundColor(selected ? BridgeTheme.primaryBlue : BridgeTheme.textMuted)
+                                Text(opt.label)
+                                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                    .foregroundColor(BridgeTheme.textPrimary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(9)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(BridgeTheme.bgSurface))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? BridgeTheme.primaryBlueBorder : BridgeTheme.borderSubtle, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(acc.status == "running" || !store.isConnectedToPc)
+                    }
+                }
+            }
+
+            if acc.status == "running" {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(acc.progress_line.isEmpty ? "Carbon đang kiểm thử môi trường thực tế..." : acc.progress_line)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(BridgeTheme.primaryBlue)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8).fill(BridgeTheme.bgSurface))
+            }
+
+            if !acc.verdict_summary_vi.isEmpty {
+                Text(acc.verdict_summary_vi)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(
+                        acc.status == "passed"
+                            ? BridgeTheme.emerald
+                            : (acc.status == "failed" ? BridgeTheme.dangerRed : BridgeTheme.amber)
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !acc.report_markdown.isEmpty {
+                HStack(spacing: 8) {
+                    Button {
+                        BridgeTheme.tapLight()
+                        showReport.toggle()
+                    } label: {
+                        Text(showReport ? "Ẩn báo cáo kiểm thử" : "Xem báo cáo kiểm thử thật")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(BridgeTheme.primaryBlue)
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    Button {
+                        BridgeTheme.tapLight()
+                        store.copyToClipboard(acc.report_markdown)
+                    } label: {
+                        Label("Chép", systemImage: "doc.on.doc")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                if showReport {
+                    Style3BFormattedDocumentView(
+                        store: store,
+                        documentId: "wf_acc_\(acc.root_task_id)_\(acc.report_markdown.count)",
+                        rawText: acc.report_markdown,
+                        isError: acc.status == "failed"
+                    )
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 9).fill(BridgeTheme.bgSurface))
+                }
+            }
+
+            if acc.status != "running" {
+                BusyActionButton(
+                    title: acc.acceptance_mode == "no_dev"
+                        ? "Chạy Carbon kiểm thử bổ sung"
+                        : "Chạy kiểm thử nghiệm thu (Carbon)",
+                    busyTitle: "Đang gửi yêu cầu kiểm thử...",
+                    icon: "play.fill",
+                    style: (acc.acceptance_mode != "no_dev" && !acc.user_accepted && acc.status != "passed") ? .primaryBlue : .outline,
+                    isBusy: store.isActionBusy("acc_run_\(acc.root_task_id)"),
+                    isEnabled: store.isConnectedToPc,
+                    fullWidth: true
+                ) {
+                    store.dispatchCommand(
+                        busyKey: "acc_run_\(acc.root_task_id)",
+                        action: "streamlined_run_carbon_acceptance",
+                        payload: [
+                            "task_id": .string(acc.root_task_id),
+                            "video_id": .string(acc.selected_video_id),
+                            "force_dev_video": .bool(acc.acceptance_mode == "dev_video")
+                        ]
+                    )
+                }
+
+                if !acc.user_accepted {
+                    BusyActionButton(
+                        title: "Xác nhận Nghiệm thu quy trình",
+                        icon: "checkmark.seal.fill",
+                        style: (acc.acceptance_mode == "no_dev" || acc.status == "passed") ? .emerald : .outline,
+                        isBusy: store.isActionBusy("acc_confirm_\(acc.root_task_id)"),
+                        isEnabled: store.isConnectedToPc,
+                        fullWidth: true
+                    ) {
+                        store.dispatchCommand(
+                            busyKey: "acc_confirm_\(acc.root_task_id)",
+                            action: "streamlined_confirm_workflow_acceptance",
+                            payload: ["task_id": .string(acc.root_task_id)]
+                        )
+                    }
                 }
             }
         }
