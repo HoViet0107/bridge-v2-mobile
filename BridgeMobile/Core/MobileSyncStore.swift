@@ -86,12 +86,13 @@ final class MobileSyncStore: ObservableObject {
     private let pathMonitorQueue = DispatchQueue(label: "com.bridgev2.mobile.nwpath")
     private var lastSatisfiedInterfaceSummary: String = ""
     private var lastDiscoveryPollAt: Date = .distantPast
+    private var isDeltaCatchUpInFlight: Bool = false
     private var attachmentImageCache: [String: UIImage] = [:]
 
     private let urlSession: URLSession = {
         let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 15
-        cfg.timeoutIntervalForResource = 30
+        cfg.timeoutIntervalForRequest = 25
+        cfg.timeoutIntervalForResource = 60
         cfg.waitsForConnectivity = false
         return URLSession(configuration: cfg)
     }()
@@ -133,8 +134,12 @@ final class MobileSyncStore: ObservableObject {
             let summary = path.availableInterfaces.map { "\($0.type):\($0.name)" }.joined(separator: ",")
             Task { @MainActor [weak self] in
                 guard let self, self.endpoint != nil else { return }
-                let changed = !self.lastSatisfiedInterfaceSummary.isEmpty && self.lastSatisfiedInterfaceSummary != summary
+                let wasEmpty = self.lastSatisfiedInterfaceSummary.isEmpty
+                let changed = !wasEmpty && self.lastSatisfiedInterfaceSummary != summary
                 self.lastSatisfiedInterfaceSummary = summary
+                if wasEmpty && (self.wsTask != nil || self.isDeltaCatchUpInFlight) {
+                    return
+                }
                 if changed || self.wsTask == nil || self.wsTask?.state != .running {
                     self.reconnectAttempt = 0
                     await self.fetchDeltaCatchUp()
@@ -628,8 +633,17 @@ final class MobileSyncStore: ObservableObject {
         }
     }
 
-    func fetchDeltaCatchUp(forceFull: Bool = false, isDiscoveryRetry: Bool = false) async {
+    func fetchDeltaCatchUp(forceFull: Bool = false, isDiscoveryRetry: Bool = false, resetBackoffOnSuccess: Bool = true) async {
         guard let ep = endpoint else { return }
+        if !forceFull && !isDiscoveryRetry {
+            guard !isDeltaCatchUpInFlight else { return }
+            isDeltaCatchUpInFlight = true
+        }
+        defer {
+            if !forceFull && !isDiscoveryRetry {
+                isDeltaCatchUpInFlight = false
+            }
+        }
         let querySeq: UInt64 = forceFull ? 0 : lastSeqId
         let encodedBoot = serverBootId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         let forceFlag = forceFull ? "&force=1" : ""
@@ -654,7 +668,7 @@ final class MobileSyncStore: ObservableObject {
                 if !isDiscoveryRetry && ep.isCloudflare
                     && (isCloudflareHtmlOrGatewayError(statusCode: http.statusCode, response: resp, data: data) || http.statusCode == 404) {
                     if await refreshCloudflareEndpointFromDiscoveryIfNeeded() {
-                        await fetchDeltaCatchUp(forceFull: forceFull, isDiscoveryRetry: true)
+                        await fetchDeltaCatchUp(forceFull: forceFull, isDiscoveryRetry: true, resetBackoffOnSuccess: resetBackoffOnSuccess)
                         return
                     }
                 }
@@ -698,7 +712,9 @@ final class MobileSyncStore: ObservableObject {
             }
 
             if stateAccepted {
-                reconnectAttempt = 0
+                if resetBackoffOnSuccess {
+                    reconnectAttempt = 0
+                }
                 connectionBadge = .connected(latencyMs: latency)
                 if pendingPlanFocusAwaitingSync {
                     pendingPlanFocusAwaitingSync = false
@@ -706,7 +722,7 @@ final class MobileSyncStore: ObservableObject {
                 }
             } else if !forceFull {
                 // Defensive recovery: if an envelope was neither up_to_date nor accepted, immediately request full resync!
-                await fetchDeltaCatchUp(forceFull: true)
+                await fetchDeltaCatchUp(forceFull: true, resetBackoffOnSuccess: resetBackoffOnSuccess)
             } else if pendingPlanFocusAwaitingSync {
                 pendingPlanFocusAwaitingSync = false
                 pendingPlanFocusSyncCompletedSeq &+= 1
@@ -722,7 +738,7 @@ final class MobileSyncStore: ObservableObject {
             if case .unpaired = connectionBadge { return }
             if !isDiscoveryRetry && ep.isCloudflare {
                 if await refreshCloudflareEndpointFromDiscoveryIfNeeded() {
-                    await fetchDeltaCatchUp(forceFull: forceFull, isDiscoveryRetry: true)
+                    await fetchDeltaCatchUp(forceFull: forceFull, isDiscoveryRetry: true, resetBackoffOnSuccess: resetBackoffOnSuccess)
                     return
                 }
             }
@@ -772,6 +788,8 @@ final class MobileSyncStore: ObservableObject {
         applyAuthHeaders(&req, endpoint: ep)
 
         let task = urlSession.webSocketTask(with: req)
+        // Lift Apple's default 1 MB WebSocket frame limit so heavy workflow catch-ups never drop with EMSGSIZE.
+        task.maximumMessageSize = 32 * 1024 * 1024
         self.wsTask = task
         task.resume()
 
@@ -803,8 +821,7 @@ final class MobileSyncStore: ObservableObject {
                     let delayNs = self.nextReconnectDelayNanoseconds()
                     try? await Task.sleep(nanoseconds: delayNs)
                     if !Task.isCancelled && self.endpoint != nil {
-                        _ = await self.refreshCloudflareEndpointFromDiscoveryIfNeeded()
-                        await self.fetchDeltaCatchUp()
+                        await self.fetchDeltaCatchUp(resetBackoffOnSuccess: false)
                         self.startWebSocketStream()
                     }
                     break
@@ -814,7 +831,7 @@ final class MobileSyncStore: ObservableObject {
 
         pingTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                try? await Task.sleep(nanoseconds: 25_000_000_000)
                 if Task.isCancelled { break }
                 let t0 = Date()
                 self?.wsTask?.sendPing { err in
