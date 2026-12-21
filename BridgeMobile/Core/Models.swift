@@ -1193,6 +1193,7 @@ struct MobileCommitSuggestionDto: Codable, Equatable {
     var commit_message: String
     var designated_files: [String]
     var already_staged_files: [String]
+    var deleted_files: [String]
     var luna_available: Bool
     var committed_hash: String
     var commit_error: String
@@ -1206,6 +1207,7 @@ struct MobileCommitSuggestionDto: Codable, Equatable {
         self.commit_message = (try? c.decodeIfPresent(String.self, forKey: .commit_message)) ?? ""
         self.designated_files = (try? c.decodeIfPresent([String].self, forKey: .designated_files)) ?? []
         self.already_staged_files = (try? c.decodeIfPresent([String].self, forKey: .already_staged_files)) ?? []
+        self.deleted_files = (try? c.decodeIfPresent([String].self, forKey: .deleted_files)) ?? []
         self.luna_available = (try? c.decodeIfPresent(Bool.self, forKey: .luna_available)) ?? true
         self.committed_hash = (try? c.decodeIfPresent(String.self, forKey: .committed_hash)) ?? ""
         self.commit_error = (try? c.decodeIfPresent(String.self, forKey: .commit_error)) ?? ""

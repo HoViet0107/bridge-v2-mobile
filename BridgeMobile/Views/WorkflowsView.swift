@@ -1074,9 +1074,27 @@ private struct WorkflowTimelineStepRow: View {
     @ViewBuilder
     private var blockerActionDeck: some View {
         if step.blocker_case == "permission" {
+            let isDeletePerm = step.issue_headline.lowercased().contains("xóa")
+                || step.status_label.lowercased().contains("xóa")
             VStack(spacing: 8) {
+                if isDeletePerm {
+                    HStack(spacing: 6) {
+                        Image(systemName: "shield.lefthalf.filled")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(BridgeTheme.amber)
+                        Text("Tự động sao lưu bản gốc vào .bridge/trash/\(step.task_id)/ trước khi xóa")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(BridgeTheme.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(BridgeTheme.amberSoft))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(BridgeTheme.amberBorder, lineWidth: 1))
+                }
                 BusyActionButton(
-                    title: "Cho phép & Chạy tiếp",
+                    title: isDeletePerm ? "Cho phép xóa & Chạy tiếp" : "Cho phép & Chạy tiếp",
                     icon: "checkmark.shield.fill",
                     style: .primaryBlue,
                     isBusy: store.isActionBusy("sl_approve_\(step.task_id)"),
@@ -1522,9 +1540,17 @@ private struct WorkflowTimelineStepRow: View {
                             .foregroundColor(BridgeTheme.textSecondary)
                         ForEach(cs.designated_files.prefix(6), id: \.self) { f in
                             let isStaged = cs.already_staged_files.contains(f)
-                            Text("• \(f)\(isStaged ? " (đã sẵn trong staged)" : "")")
+                            let isDeleted = cs.deleted_files.contains(f)
+                            let suffix = isDeleted
+                                ? " (xóa tệp · đã lưu .bridge/trash)"
+                                : (isStaged ? " (đã sẵn trong staged)" : "")
+                            Text("• \(f)\(suffix)")
                                 .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(isStaged ? BridgeTheme.emerald : BridgeTheme.textPrimary)
+                                .foregroundColor(
+                                    isDeleted
+                                        ? BridgeTheme.amber
+                                        : (isStaged ? BridgeTheme.emerald : BridgeTheme.textPrimary)
+                                )
                         }
                         if cs.designated_files.count > 6 {
                             Text("+ \(cs.designated_files.count - 6) tệp chỉ định khác")
