@@ -954,7 +954,13 @@ struct MessageStyle3BBodyView: View {
             let expandedFull = sourceMessage.flatMap { store.expandedFullMessages[$0.message_uid] }
             let effectiveParsed: ParsedMessage3B = {
                 if showFullExpandedBody, let exp = expandedFull, !exp.body.isEmpty {
-                    return Style3BMessageParser.parse(exp.body)
+                    let uid = sourceMessage?.message_uid ?? "expanded"
+                    return Style3BMessageParser.parse(
+                        messageUid: "\(uid)_full",
+                        rawText: exp.body,
+                        workspacePath: store.state.active_workspace_path,
+                        isStreaming: false
+                    )
                 }
                 return parsed
             }()
