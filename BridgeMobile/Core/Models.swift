@@ -667,6 +667,9 @@ struct MobilePlanCardDto: Codable, Equatable {
     var target_paths: [String]
     var executor_slot: String
     var verifier_slot: String
+    var created_at_label: String
+    var created_at_full_label: String
+    var display_title: String
     var steps_summary: [String]
     var is_valid: Bool
     var validation_warning: String
@@ -731,6 +734,8 @@ struct MobileChatMessageDto: Codable, Equatable, Identifiable {
     var report_summary_action: String
     var report_verdict_label: String
     var report_verdict_tone: String
+    var body_truncated: Bool
+    var full_body_bytes: Int
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -772,6 +777,8 @@ struct MobileChatMessageDto: Codable, Equatable, Identifiable {
         self.report_summary_action = (try? c.decodeIfPresent(String.self, forKey: .report_summary_action)) ?? ""
         self.report_verdict_label = (try? c.decodeIfPresent(String.self, forKey: .report_verdict_label)) ?? ""
         self.report_verdict_tone = (try? c.decodeIfPresent(String.self, forKey: .report_verdict_tone)) ?? ""
+        self.body_truncated = (try? c.decodeIfPresent(Bool.self, forKey: .body_truncated)) ?? false
+        self.full_body_bytes = (try? c.decodeIfPresent(Int.self, forKey: .full_body_bytes)) ?? 0
     }
 }
 
@@ -991,6 +998,8 @@ struct MobileWorkflowTurnDto: Codable, Equatable, Identifiable {
     var routing_badge: String
     var routing_rationale: String
     var can_retry: Bool
+    var report_truncated: Bool
+    var turn_analysis: MobileLightAnalysisDto?
 
     var id: String { turn_id }
 
@@ -1030,6 +1039,8 @@ struct MobileWorkflowTurnDto: Codable, Equatable, Identifiable {
         self.routing_badge = (try? c.decode(String.self, forKey: .routing_badge)) ?? ""
         self.routing_rationale = (try? c.decode(String.self, forKey: .routing_rationale)) ?? ""
         self.can_retry = (try? c.decode(Bool.self, forKey: .can_retry)) ?? false
+        self.report_truncated = (try? c.decodeIfPresent(Bool.self, forKey: .report_truncated)) ?? false
+        self.turn_analysis = try? c.decodeIfPresent(MobileLightAnalysisDto.self, forKey: .turn_analysis)
     }
 }
 
@@ -1220,6 +1231,26 @@ struct MobileCommitSuggestionDto: Codable, Equatable {
     }
 }
 
+struct MobilePermissionItemDto: Codable, Equatable, Identifiable {
+    var item_id: String
+    var kind: String
+    var title: String
+    var actor_label: String
+    var reason_vi: String
+    var selected_by_default: Bool
+
+    var id: String { item_id }
+}
+
+struct MobileLightAnalysisDto: Codable, Equatable {
+    var key: String
+    var target_kind: String
+    var agent_label: String
+    var status: String
+    var analysis_vi: String
+    var updated_at_label: String
+}
+
 struct MobileOriginalStepDto: Codable, Equatable, Identifiable {
     var step_number: Int
     var task_id: String
@@ -1255,6 +1286,10 @@ struct MobileOriginalStepDto: Codable, Equatable, Identifiable {
     var forward_replan: MobileForwardReplanDto?
     var commit_suggestion: MobileCommitSuggestionDto?
     var can_start_step: Bool
+    var pending_permission_items: [MobilePermissionItemDto]
+    var rejected_permission_summary: String
+    var step_analysis: MobileLightAnalysisDto?
+    var plan_adjustment_status: String
 
     var id: String { task_id }
 
@@ -1295,6 +1330,10 @@ struct MobileOriginalStepDto: Codable, Equatable, Identifiable {
         self.forward_replan = try? c.decodeIfPresent(MobileForwardReplanDto.self, forKey: .forward_replan)
         self.commit_suggestion = try? c.decodeIfPresent(MobileCommitSuggestionDto.self, forKey: .commit_suggestion)
         self.can_start_step = (try? c.decodeIfPresent(Bool.self, forKey: .can_start_step)) ?? false
+        self.pending_permission_items = (try? c.decodeIfPresent([MobilePermissionItemDto].self, forKey: .pending_permission_items)) ?? []
+        self.rejected_permission_summary = (try? c.decodeIfPresent(String.self, forKey: .rejected_permission_summary)) ?? ""
+        self.step_analysis = try? c.decodeIfPresent(MobileLightAnalysisDto.self, forKey: .step_analysis)
+        self.plan_adjustment_status = (try? c.decodeIfPresent(String.self, forKey: .plan_adjustment_status)) ?? ""
     }
 }
 
@@ -1746,6 +1785,8 @@ struct MobileWorkflowsDto: Codable, Equatable {
     var completed_steps: Int
     var total_steps: Int
     var workflow_group_title: String
+    var created_at_label: String
+    var created_at_full_label: String
     var passed_steps_count: Int
     var attention_steps_count: Int
     var reverify_steps_count: Int
@@ -1806,6 +1847,8 @@ struct MobileWorkflowsDto: Codable, Equatable {
         completed_steps: Int,
         total_steps: Int,
         workflow_group_title: String = "",
+        created_at_label: String = "",
+        created_at_full_label: String = "",
         passed_steps_count: Int = 0,
         attention_steps_count: Int = 0,
         reverify_steps_count: Int = 0,
@@ -1864,6 +1907,8 @@ struct MobileWorkflowsDto: Codable, Equatable {
         self.completed_steps = completed_steps
         self.total_steps = total_steps
         self.workflow_group_title = workflow_group_title
+        self.created_at_label = created_at_label
+        self.created_at_full_label = created_at_full_label
         self.passed_steps_count = passed_steps_count
         self.attention_steps_count = attention_steps_count
         self.reverify_steps_count = reverify_steps_count
@@ -1927,6 +1972,8 @@ struct MobileWorkflowsDto: Codable, Equatable {
         self.completed_steps = comp
         self.total_steps = tot
         self.workflow_group_title = (try? c.decode(String.self, forKey: .workflow_group_title)) ?? ""
+        self.created_at_label = (try? c.decodeIfPresent(String.self, forKey: .created_at_label)) ?? ""
+        self.created_at_full_label = (try? c.decodeIfPresent(String.self, forKey: .created_at_full_label)) ?? ""
         self.passed_steps_count = (try? c.decode(Int.self, forKey: .passed_steps_count)) ?? comp
         self.attention_steps_count = (try? c.decode(Int.self, forKey: .attention_steps_count)) ?? 0
         self.reverify_steps_count = (try? c.decode(Int.self, forKey: .reverify_steps_count)) ?? 0
@@ -2018,6 +2065,9 @@ struct MobileTaskSummaryDto: Codable, Equatable, Identifiable {
     var blocker_reason: String
     var executor_slot: String
     var verifier_slot: String
+    var created_at_label: String
+    var created_at_full_label: String
+    var display_title: String
 
     var id: String { task_id }
 
@@ -2040,6 +2090,9 @@ struct MobileTaskSummaryDto: Codable, Equatable, Identifiable {
         self.blocker_reason = (try? c.decode(String.self, forKey: .blocker_reason)) ?? ""
         self.executor_slot = (try? c.decode(String.self, forKey: .executor_slot)) ?? ""
         self.verifier_slot = (try? c.decode(String.self, forKey: .verifier_slot)) ?? ""
+        self.created_at_label = (try? c.decodeIfPresent(String.self, forKey: .created_at_label)) ?? ""
+        self.created_at_full_label = (try? c.decodeIfPresent(String.self, forKey: .created_at_full_label)) ?? ""
+        self.display_title = (try? c.decodeIfPresent(String.self, forKey: .display_title)) ?? ""
     }
 }
 

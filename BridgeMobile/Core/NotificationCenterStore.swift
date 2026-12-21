@@ -193,7 +193,10 @@ final class NotificationCenterStore: ObservableObject {
         baselineSeq: UInt64,
         latestState: MobileSyncStateDto?,
         masterEnabled: Bool,
-        soundEnabled: Bool
+        soundEnabled: Bool,
+        activeTab: Int = -1,
+        activeChannel: String = "",
+        viewedWorkflowId: String = ""
     ) {
         let relevant = events.filter {
             $0.seq_id > max(baselineSeq, lastIngestedSeqId) && ($0.notification != nil || $0.kind == "notification")
@@ -269,7 +272,12 @@ final class NotificationCenterStore: ObservableObject {
             upsertSemanticItem(item)
 
             if level.priorityRank >= BridgeNotificationLevel.n2ImportantResult.priorityRank {
-                newlyInsertedForBanner.append(item)
+                let alreadyOnTargetScreen =
+                    (activeTab == 1 && item.targetPage == 1 && (viewedWorkflowId.isEmpty || viewedWorkflowId == item.targetTaskId || item.targetTaskId.isEmpty))
+                    || (activeTab == 0 && item.targetPage == 0 && item.targetPlanUid.isEmpty && (activeChannel == "group" || activeChannel == "codex"))
+                if !alreadyOnTargetScreen {
+                    newlyInsertedForBanner.append(item)
+                }
             }
         }
 

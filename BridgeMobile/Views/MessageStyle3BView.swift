@@ -880,6 +880,7 @@ struct MessageStyle3BBodyView: View {
     let displayedText: String
     let parsed: ParsedMessage3B
     var allowFilePreviewSheet: Bool = true
+    var sourceMessage: MobileChatMessageDto? = nil
 
     init(
         store: MobileSyncStore,
@@ -892,6 +893,7 @@ struct MessageStyle3BBodyView: View {
         self.displayedText = displayedText
         self.parsed = parsed
         self.allowFilePreviewSheet = true
+        self.sourceMessage = msg
     }
 
     init(
@@ -912,6 +914,14 @@ struct MessageStyle3BBodyView: View {
     @State private var previewingFile: Style3BFileEntry? = nil
     @State private var previewFileContent: String = ""
     @State private var loadingPreviewFile: Bool = false
+    @State private var expandedTableSheet: ExpandedTablePayload? = nil
+    @State private var showFullExpandedBody: Bool = true
+
+    private struct ExpandedTablePayload: Identifiable {
+        let id = UUID()
+        let headers: [String]
+        let rows: [[String]]
+    }
 
     private var baseUIColor: UIColor {
         isError
@@ -941,12 +951,89 @@ struct MessageStyle3BBodyView: View {
             }
 
             // 3. Structured Content Blocks (Headings, Clean Bullets, 2-Column File/Hash Table, Emerald Conclusion Callout)
-            ForEach(parsed.blocks) { block in
+            let expandedFull = sourceMessage.flatMap { store.expandedFullMessages[$0.message_uid] }
+            let effectiveParsed: ParsedMessage3B = {
+                if showFullExpandedBody, let exp = expandedFull, !exp.body.isEmpty {
+                    return Style3BMessageParser.parse(exp.body)
+                }
+                return parsed
+            }()
+            ForEach(effectiveParsed.blocks) { block in
                 renderBlock(block)
+            }
+
+            // On-demand Full Content Expansion (never strand user with a truncated preview!)
+            if let msg = sourceMessage,
+               (msg.body_truncated || displayedText.contains("[… Đã rút gọn")) {
+                let isLoading = store.loadingFullMessageUids.contains(msg.message_uid)
+                if expandedFull != nil {
+                    Button {
+                        BridgeTheme.tapLight()
+                        showFullExpandedBody.toggle()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: showFullExpandedBody ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 11, weight: .bold))
+                            Text(showFullExpandedBody ? "Thu gọn nội dung" : "Xem đầy đủ nội dung")
+                                .font(.system(size: 12, weight: .bold))
+                        }
+                        .foregroundStyle(BridgeTheme.primaryBlue)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(BridgeTheme.primaryBlueSoft))
+                        .overlay(Capsule().stroke(BridgeTheme.primaryBlueBorder, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Button {
+                        BridgeTheme.tapLight()
+                        showFullExpandedBody = true
+                        store.fetchFullMessage(
+                            slotId: msg.slot_id,
+                            messageUid: msg.message_uid,
+                            messageId: msg.id
+                        )
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isLoading {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 11.5, weight: .bold))
+                            }
+                            Text(isLoading ? "Đang tải toàn bộ nội dung..." : "Xem đầy đủ nội dung")
+                                .font(.system(size: 12, weight: .bold))
+                        }
+                        .foregroundStyle(BridgeTheme.primaryBlue)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(BridgeTheme.primaryBlueSoft))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(BridgeTheme.primaryBlueBorder, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isLoading)
+                }
             }
         }
         .sheet(item: $previewingFile) { file in
             filePreviewSheet(file)
+        }
+        .sheet(item: $expandedTableSheet) { payload in
+            NavigationStack {
+                ScrollView([.horizontal, .vertical]) {
+                    tableGridContent(headers: payload.headers, rows: payload.rows, wideMode: true)
+                        .padding(14)
+                }
+                .background(BridgeTheme.bgCanvas)
+                .navigationTitle("Bảng đầy đủ (\(payload.headers.count) cột)")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Đóng") { expandedTableSheet = nil }
+                    }
+                }
+            }
         }
     }
 
@@ -1051,26 +1138,31 @@ struct MessageStyle3BBodyView: View {
         }
     }
 
-    // MARK: - General Markdown Pipe Table (Horizontally Scrollable Light Theme)
+    // MARK: - Responsive Markdown Pipe Table (2-Col Full Wrapping, 3+ Col Outer-Framed Scroll + Expand)
 
     @ViewBuilder
     private func markdownPipeTableView(headers: [String], rows: [[String]]) -> some View {
         let colCount = max(headers.count, rows.map(\.count).max() ?? 1)
-        ScrollView(.horizontal, showsIndicators: true) {
+        if colCount <= 2 {
+            // 2-column table: fits 100% inside chat bubble width with clean word-wrapping (zero horizontal cut-off!)
             VStack(spacing: 0) {
                 HStack(alignment: .top, spacing: 0) {
-                    ForEach(0..<colCount, id: \.self) { colIdx in
-                        let title = colIdx < headers.count ? headers[colIdx] : ""
-                        Text(Style3BInlineMarkdown.render(title, baseColor: UIColor(BridgeTheme.textPrimary)))
+                    Text(Style3BInlineMarkdown.render(headers.first ?? "", baseColor: UIColor(BridgeTheme.textPrimary)))
+                        .font(.system(size: 11.5, weight: .bold))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 7)
+                        .frame(minWidth: 82, maxWidth: 118, alignment: .leading)
+                    if colCount == 2 {
+                        Divider().overlay(BridgeTheme.borderSubtle)
+                        Text(Style3BInlineMarkdown.render(headers.count > 1 ? headers[1] : "", baseColor: UIColor(BridgeTheme.textPrimary)))
                             .font(.system(size: 11.5, weight: .bold))
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
-                            .padding(.horizontal, 9)
+                            .padding(.horizontal, 8)
                             .padding(.vertical, 7)
-                            .frame(minWidth: colIdx == 0 ? 150 : 120, maxWidth: 260, alignment: .leading)
-                        if colIdx + 1 < colCount {
-                            Divider().overlay(BridgeTheme.borderSubtle)
-                        }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 .background(Color(red: 0.965, green: 0.973, blue: 0.985))
@@ -1078,21 +1170,60 @@ struct MessageStyle3BBodyView: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
                     Divider().overlay(BridgeTheme.borderSubtle)
                     HStack(alignment: .top, spacing: 0) {
-                        ForEach(0..<colCount, id: \.self) { colIdx in
-                            let val = colIdx < row.count ? row[colIdx] : ""
-                            Text(Style3BInlineMarkdown.render(val, baseColor: UIColor(BridgeTheme.textSecondary)))
+                        Text(Style3BInlineMarkdown.render(row.first ?? "", baseColor: UIColor(BridgeTheme.textPrimary)))
+                            .font(.system(size: 11.2, weight: .semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 7)
+                            .frame(minWidth: 82, maxWidth: 118, alignment: .leading)
+                        if colCount == 2 {
+                            Divider().overlay(BridgeTheme.borderSubtle)
+                            Text(Style3BInlineMarkdown.render(row.count > 1 ? row[1] : "", baseColor: UIColor(BridgeTheme.textSecondary)))
                                 .font(.system(size: 11.2))
                                 .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
-                                .padding(.horizontal, 9)
+                                .padding(.horizontal, 8)
                                 .padding(.vertical, 7)
-                                .frame(minWidth: colIdx == 0 ? 150 : 120, maxWidth: 260, alignment: .leading)
-                            if colIdx + 1 < colCount {
-                                Divider().overlay(BridgeTheme.borderSubtle)
-                            }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                     .background(rowIdx % 2 == 1 ? BridgeTheme.bgSubtle.opacity(0.6) : Color.white)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(BridgeTheme.borderSubtle, lineWidth: 1)
+            )
+        } else {
+            // 3+ column table: outer border fixed around card + swipe hint + expand-full-screen button!
+            VStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    Text("↔ Vuốt ngang xem đủ \(colCount) cột")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(BridgeTheme.textMuted)
+                    Spacer()
+                    Button {
+                        BridgeTheme.tapLight()
+                        expandedTableSheet = ExpandedTablePayload(headers: headers, rows: rows)
+                    } label: {
+                        Label("Mở rộng", systemImage: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(BridgeTheme.primaryBlue)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Color(red: 0.945, green: 0.96, blue: 0.985))
+
+                Divider().overlay(BridgeTheme.borderSubtle)
+
+                ScrollView(.horizontal, showsIndicators: true) {
+                    tableGridContent(headers: headers, rows: rows, wideMode: false)
                 }
             }
             .background(Color.white)
@@ -1101,6 +1232,51 @@ struct MessageStyle3BBodyView: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(BridgeTheme.borderSubtle, lineWidth: 1)
             )
+        }
+    }
+
+    @ViewBuilder
+    private func tableGridContent(headers: [String], rows: [[String]], wideMode: Bool) -> some View {
+        let colCount = max(headers.count, rows.map(\.count).max() ?? 1)
+        let minColW: CGFloat = wideMode ? 150 : 120
+        let maxColW: CGFloat = wideMode ? 320 : 220
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(0..<colCount, id: \.self) { colIdx in
+                    let title = colIdx < headers.count ? headers[colIdx] : ""
+                    Text(Style3BInlineMarkdown.render(title, baseColor: UIColor(BridgeTheme.textPrimary)))
+                        .font(.system(size: 11.5, weight: .bold))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .frame(minWidth: minColW, maxWidth: maxColW, alignment: .leading)
+                    if colIdx + 1 < colCount {
+                        Divider().overlay(BridgeTheme.borderSubtle)
+                    }
+                }
+            }
+            .background(Color(red: 0.965, green: 0.973, blue: 0.985))
+
+            ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
+                Divider().overlay(BridgeTheme.borderSubtle)
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(0..<colCount, id: \.self) { colIdx in
+                        let val = colIdx < row.count ? row[colIdx] : ""
+                        Text(Style3BInlineMarkdown.render(val, baseColor: UIColor(BridgeTheme.textSecondary)))
+                            .font(.system(size: 11.2))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 7)
+                            .frame(minWidth: minColW, maxWidth: maxColW, alignment: .leading)
+                        if colIdx + 1 < colCount {
+                            Divider().overlay(BridgeTheme.borderSubtle)
+                        }
+                    }
+                }
+                .background(rowIdx % 2 == 1 ? BridgeTheme.bgSubtle.opacity(0.6) : Color.white)
+            }
         }
     }
 

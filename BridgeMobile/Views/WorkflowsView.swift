@@ -255,12 +255,13 @@ private struct WorkflowHubTaskCard: View {
                 border: isActiveSelected ? BridgeTheme.primaryBlueBorder : BridgeTheme.borderSubtle
             ) {
                 HStack(alignment: .top, spacing: 8) {
-                    Text(task.task_id)
-                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    Text(!task.created_at_label.isEmpty ? "\(task.created_at_label) · \(task.task_id)" : task.task_id)
+                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
                         .foregroundColor(BridgeTheme.primaryBlue)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(Capsule().fill(BridgeTheme.primaryBlueSoft))
+                        .lineLimit(1)
 
                     Spacer()
 
@@ -273,10 +274,11 @@ private struct WorkflowHubTaskCard: View {
                         .overlay(Capsule().stroke(wp.border, lineWidth: 1))
                 }
 
-                Text(task.title.isEmpty ? task.objective : task.title)
+                Text(!task.display_title.isEmpty ? task.display_title : (task.title.isEmpty ? task.objective : task.title))
                     .font(.system(size: 15, weight: .bold))
                     .foregroundColor(BridgeTheme.textPrimary)
-                    .lineLimit(2)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
 
                 if !task.blocker_reason.isEmpty && !userAccepted {
@@ -336,6 +338,9 @@ struct WorkflowDetailTimelineView: View {
     @State private var inspectedTurn: WorkflowsView.InspectedTurnSelection? = nil
     @State private var activeScopeSheetItem: WorkflowsView.ScopeReviewSheetItem? = nil
     @State private var manualScopeTargetStep: MobileOriginalStepDto? = nil
+    @State private var permissionChecklistStep: MobileOriginalStepDto? = nil
+    @State private var showPlanAdjustmentSheet: Bool = false
+    @State private var planAdjustmentAnchorTaskId: String = ""
     @State private var showCancelConfirm: Bool = false
     @State private var previewAttachment: MobileStepAttachmentDto? = nil
     @State private var sharedTempFileItem: SharedTempFileItem? = nil
@@ -385,14 +390,29 @@ struct WorkflowDetailTimelineView: View {
                 }
                 .buttonStyle(.plain)
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(taskId)
-                        .font(.system(size: 14, weight: .bold, design: .monospaced))
+                VStack(alignment: .leading, spacing: 2) {
+                    let fullHeaderTitle: String = isSyncedActiveTask
+                        ? (!wf.workflow_group_title.isEmpty ? wf.workflow_group_title : (!wf.active_task_title.isEmpty ? wf.active_task_title : (taskSummary?.title ?? "Chi tiết quy trình")))
+                        : (taskSummary?.display_title.isEmpty == false ? (taskSummary?.display_title ?? "Chi tiết quy trình") : (taskSummary?.title ?? "Chi tiết quy trình"))
+                    let createdSubtitle: String = {
+                        if isSyncedActiveTask && !wf.created_at_full_label.isEmpty {
+                            return "Tạo lúc \(wf.created_at_full_label) · \(taskId)"
+                        }
+                        if let lbl = taskSummary?.created_at_full_label, !lbl.isEmpty {
+                            return "Tạo lúc \(lbl) · \(taskId)"
+                        }
+                        if let lbl = taskSummary?.created_at_label, !lbl.isEmpty {
+                            return "\(lbl) · \(taskId)"
+                        }
+                        return taskId
+                    }()
+                    Text(fullHeaderTitle)
+                        .font(.system(size: 14.5, weight: .bold))
                         .foregroundColor(BridgeTheme.textPrimary)
-                    Text(isSyncedActiveTask
-                        ? (wf.workflow_group_title.isEmpty ? (wf.active_task_title.isEmpty ? (taskSummary?.title ?? "Chi tiết quy trình") : wf.active_task_title) : wf.workflow_group_title)
-                        : (taskSummary?.title ?? "Chi tiết quy trình"))
-                        .font(.system(size: 11.5))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(createdSubtitle)
+                        .font(.system(size: 11, design: .monospaced))
                         .foregroundColor(BridgeTheme.textSecondary)
                         .lineLimit(1)
                 }
@@ -516,6 +536,13 @@ struct WorkflowDetailTimelineView: View {
                                         onOpenManualScope: {
                                             manualScopeTargetStep = step
                                         },
+                                        onOpenPermissionChecklist: {
+                                            permissionChecklistStep = step
+                                        },
+                                        onOpenPlanAdjustment: {
+                                            planAdjustmentAnchorTaskId = step.task_id
+                                            showPlanAdjustmentSheet = true
+                                        },
                                         onSelectTurn: { turn in
                                             inspectedTurn = WorkflowsView.InspectedTurnSelection(
                                                 stepNumber: step.step_number,
@@ -579,7 +606,32 @@ struct WorkflowDetailTimelineView: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                         activeScopeSheetItem = WorkflowsView.ScopeReviewSheetItem(taskId: step.task_id, scope: scope)
                     }
+                },
+                onOpenPermissionChecklist: {
+                    selectedStepForFlowcard = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        permissionChecklistStep = step
+                    }
                 }
+            )
+        }
+        .sheet(item: $permissionChecklistStep) { step in
+            PermissionChecklistSheetView(
+                store: store,
+                step: step,
+                onOpenManualScope: {
+                    permissionChecklistStep = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                        manualScopeTargetStep = step
+                    }
+                }
+            )
+        }
+        .sheet(isPresented: $showPlanAdjustmentSheet) {
+            PlanAdjustmentSheetView(
+                store: store,
+                wf: wf,
+                anchorTaskId: planAdjustmentAnchorTaskId
             )
         }
         .sheet(item: $inspectedTurn) { selection in
@@ -730,6 +782,8 @@ struct WorkflowDetailTimelineView: View {
             }
 
             let isRunning = wf.control_state.lowercased().contains("run") || wf.action_busy
+            let anyAdjustLoading = wf.original_steps.contains(where: { $0.plan_adjustment_status == "loading" })
+            let canAdjustPlan = wf.original_steps.contains(where: { !$0.counts_as_passed })
             if wf.is_paused || isRunning || (wf.can_run_primary && wf.attention_steps_count == 0) {
                 Divider().overlay(BridgeTheme.borderSubtle)
                 HStack(spacing: 8) {
@@ -783,6 +837,24 @@ struct WorkflowDetailTimelineView: View {
                     }
                 }
             }
+
+            if canAdjustPlan {
+                BusyActionButton(
+                    title: "Điều chỉnh kế hoạch",
+                    busyTitle: "Codex đang điều chỉnh...",
+                    icon: "slider.horizontal.3",
+                    style: .outline,
+                    isBusy: anyAdjustLoading || store.isActionBusy("wf_adj_plan"),
+                    isEnabled: store.isConnectedToPc,
+                    fullWidth: true
+                ) {
+                    let targetTid = !wf.attention_task_id.isEmpty
+                        ? wf.attention_task_id
+                        : (wf.original_steps.first(where: { !$0.counts_as_passed })?.task_id ?? wf.active_task_id)
+                    planAdjustmentAnchorTaskId = targetTid
+                    showPlanAdjustmentSheet = true
+                }
+            }
         }
     }
 }
@@ -798,6 +870,8 @@ private struct WorkflowTimelineStepRow: View {
     let onOpenFlowcardDetail: () -> Void
     let onOpenScopeReview: (MobileScopeExpansionDto) -> Void
     let onOpenManualScope: () -> Void
+    let onOpenPermissionChecklist: () -> Void
+    let onOpenPlanAdjustment: () -> Void
     let onSelectTurn: (MobileWorkflowTurnDto) -> Void
     let onPreviewAttachment: (MobileStepAttachmentDto) -> Void
     let onShareAttachment: (MobileStepAttachmentDto) -> Void
@@ -987,6 +1061,44 @@ private struct WorkflowTimelineStepRow: View {
                     .overlay(RoundedRectangle(cornerRadius: 9).stroke(BridgeTheme.primaryBlueBorder, lineWidth: 1))
                 }
 
+                // 3b. Lightweight Helium / Hydrogen Read-Only Step Analysis
+                if let sa = step.step_analysis {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            if sa.status == "loading" {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: sa.status == "error" ? "exclamationmark.triangle.fill" : "wand.and.stars")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundColor(sa.status == "error" ? BridgeTheme.dangerRed : BridgeTheme.primaryBlue)
+                            }
+                            Text("Phân tích bước · \(sa.agent_label.isEmpty ? "Helium/Hydrogen" : sa.agent_label)")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(sa.status == "error" ? BridgeTheme.dangerRed : BridgeTheme.primaryBlue)
+                            Spacer()
+                            if !sa.updated_at_label.isEmpty {
+                                Text(sa.updated_at_label)
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(BridgeTheme.textMuted)
+                            }
+                        }
+                        if sa.status == "loading" {
+                            Text("Đang phân tích ngữ cảnh bước bằng tác nhân nhẹ (chỉ đọc)...")
+                                .font(.system(size: 11.5))
+                                .foregroundColor(BridgeTheme.textSecondary)
+                        } else if !sa.analysis_vi.isEmpty {
+                            Text(sa.analysis_vi)
+                                .font(.system(size: 12))
+                                .foregroundColor(BridgeTheme.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 9).fill(sa.status == "error" ? BridgeTheme.dangerSoft : BridgeTheme.primaryBlueSoft))
+                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(sa.status == "error" ? BridgeTheme.dangerBorder : BridgeTheme.primaryBlueBorder, lineWidth: 1))
+                }
+
                 // 4. Direct 1-Click Blocker Resolution OR Pending Step Start Button (Zero Chat Typing!)
                 if !step.counts_as_passed && !step.blocker_case.isEmpty {
                     blockerActionDeck
@@ -1023,7 +1135,7 @@ private struct WorkflowTimelineStepRow: View {
                     commitSuggestionCard(cs: cs)
                 }
 
-                // 8. Clean Footer: Open Full Report & Collapsible Newest-First Turn History
+                // 8. Clean Footer: Open Full Report, Lightweight Analysis & Collapsible Newest-First Turn History
                 HStack(spacing: 10) {
                     Button(action: onOpenFlowcardDetail) {
                         Text("Báo cáo & tệp (\(step.target_paths.count)) ›")
@@ -1032,6 +1144,33 @@ private struct WorkflowTimelineStepRow: View {
                             .frame(minHeight: 32)
                     }
                     .buttonStyle(.plain)
+
+                    let isAnalyzingStep = (step.step_analysis?.status == "loading") || store.isActionBusy("an_step_\(step.task_id)")
+                    Button {
+                        BridgeTheme.tapLight()
+                        store.dispatchCommand(
+                            busyKey: "an_step_\(step.task_id)",
+                            action: "streamlined_analyze_step",
+                            payload: ["task_id": .string(step.task_id)]
+                        )
+                    } label: {
+                        HStack(spacing: 4) {
+                            if isAnalyzingStep {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "wand.and.stars")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            Text(isAnalyzingStep ? "Đang phân tích..." : "Phân tích bước")
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(BridgeTheme.primaryBlue)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(BridgeTheme.primaryBlueSoft))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isAnalyzingStep || !store.isConnectedToPc)
 
                     Spacer()
 
@@ -1074,91 +1213,143 @@ private struct WorkflowTimelineStepRow: View {
     @ViewBuilder
     private var blockerActionDeck: some View {
         if step.blocker_case == "permission" {
-            let isDeletePerm = step.issue_headline.lowercased().contains("xóa")
-                || step.status_label.lowercased().contains("xóa")
-            VStack(spacing: 8) {
-                if isDeletePerm {
-                    HStack(spacing: 6) {
-                        Image(systemName: "shield.lefthalf.filled")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundColor(BridgeTheme.amber)
-                        Text("Tự động sao lưu bản gốc vào .bridge/trash/\(step.task_id)/ trước khi xóa")
-                            .font(.system(size: 11.5, weight: .medium))
+            let perms = step.pending_permission_items
+            VStack(alignment: .leading, spacing: 8) {
+                if !perms.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Yêu cầu quyền đang chờ (\(perms.count)):")
+                            .font(.system(size: 11.5, weight: .bold))
                             .foregroundColor(BridgeTheme.textPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        ForEach(perms.prefix(3)) { item in
+                            Text("• \(item.title)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundColor(BridgeTheme.primaryBlue)
+                                .lineLimit(1)
+                        }
+                        if perms.count > 3 {
+                            Text("+ \(perms.count - 3) mục khác")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(BridgeTheme.textMuted)
+                        }
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
+                    .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(BridgeTheme.amberSoft))
+                    .background(RoundedRectangle(cornerRadius: 8).fill(BridgeTheme.bgSurface))
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(BridgeTheme.amberBorder, lineWidth: 1))
+
+                    BusyActionButton(
+                        title: "Xem yêu cầu & Xử lý quyền (\(perms.count))",
+                        icon: "checklist.checked",
+                        style: .primaryBlue,
+                        isBusy: store.isActionBusy("sl_approve_\(step.task_id)"),
+                        isEnabled: store.isConnectedToPc,
+                        fullWidth: true
+                    ) {
+                        onOpenPermissionChecklist()
+                    }
+                } else {
+                    BusyActionButton(
+                        title: "Phê duyệt & Chạy tiếp",
+                        icon: "checkmark.shield.fill",
+                        style: .primaryBlue,
+                        isBusy: store.isActionBusy("sl_approve_\(step.task_id)"),
+                        isEnabled: store.isConnectedToPc && !wf.action_busy,
+                        fullWidth: true
+                    ) {
+                        store.dispatchCommand(
+                            busyKey: "sl_approve_\(step.task_id)",
+                            action: "streamlined_approve_continue",
+                            payload: ["task_id": .string(step.task_id)]
+                        )
+                    }
+
+                    BusyActionButton(
+                        title: "Từ chối",
+                        icon: "xmark.circle.fill",
+                        style: .danger,
+                        isBusy: store.isActionBusy("sl_reject_\(step.task_id)"),
+                        isEnabled: store.isConnectedToPc,
+                        fullWidth: true
+                    ) {
+                        store.dispatchCommand(
+                            busyKey: "sl_reject_\(step.task_id)",
+                            action: "streamlined_decide_permission_items",
+                            payload: [
+                                "task_id": .string(step.task_id),
+                                "approve": .bool(false)
+                            ]
+                        )
+                    }
                 }
+
                 BusyActionButton(
-                    title: isDeletePerm ? "Cho phép xóa & Chạy tiếp" : "Cho phép & Chạy tiếp",
-                    icon: "checkmark.shield.fill",
+                    title: "Nhờ Codex giải thích",
+                    icon: "sparkles",
+                    style: .outline,
+                    isBusy: store.isActionBusy("sl_explain_\(step.task_id)"),
+                    isEnabled: store.isConnectedToPc,
+                    fullWidth: true
+                ) {
+                    store.dispatchCommand(
+                        busyKey: "sl_explain_\(step.task_id)",
+                        action: "streamlined_explain",
+                        payload: ["task_id": .string(step.task_id)]
+                    )
+                }
+            }
+        } else if step.blocker_case == "permission_rejected" {
+            VStack(alignment: .leading, spacing: 8) {
+                if !step.rejected_permission_summary.isEmpty {
+                    Text("Đã từ chối quyền: \(step.rejected_permission_summary)")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(BridgeTheme.amber)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(BridgeTheme.amberSoft))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(BridgeTheme.amberBorder, lineWidth: 1))
+                }
+
+                BusyActionButton(
+                    title: "Bỏ qua bước này & Chạy bước tiếp theo",
+                    icon: "forward.fill",
                     style: .primaryBlue,
-                    isBusy: store.isActionBusy("sl_approve_\(step.task_id)"),
+                    isBusy: store.isActionBusy("sl_force_\(step.task_id)"),
                     isEnabled: store.isConnectedToPc && !wf.action_busy,
                     fullWidth: true
                 ) {
                     store.dispatchCommand(
-                        busyKey: "sl_approve_\(step.task_id)",
-                        action: "streamlined_approve_continue",
+                        busyKey: "sl_force_\(step.task_id)",
+                        action: "streamlined_force_pass",
                         payload: ["task_id": .string(step.task_id)]
                     )
                 }
 
                 HStack(spacing: 8) {
                     BusyActionButton(
-                        title: "Nhờ Codex giải thích",
-                        icon: "sparkles",
+                        title: "Điều chỉnh kế hoạch",
+                        icon: "slider.horizontal.3",
                         style: .outline,
-                        isBusy: store.isActionBusy("sl_explain_\(step.task_id)"),
+                        isBusy: step.plan_adjustment_status == "loading",
                         isEnabled: store.isConnectedToPc,
                         fullWidth: true
                     ) {
-                        store.dispatchCommand(
-                            busyKey: "sl_explain_\(step.task_id)",
-                            action: "streamlined_explain",
-                            payload: ["task_id": .string(step.task_id)]
-                        )
+                        onOpenPlanAdjustment()
                     }
 
                     BusyActionButton(
-                        title: "Tạm dừng",
-                        icon: "pause.fill",
+                        title: "Chạy lại phạm vi cũ",
+                        icon: "arrow.clockwise",
                         style: .amber,
-                        isBusy: store.isActionBusy("sl_pause_\(step.task_id)"),
-                        isEnabled: store.isConnectedToPc,
+                        isBusy: store.isActionBusy("sl_retry_norej_\(step.task_id)"),
+                        isEnabled: store.isConnectedToPc && !wf.action_busy,
                         fullWidth: true
                     ) {
                         store.dispatchCommand(
-                            busyKey: "sl_pause_\(step.task_id)",
-                            action: "streamlined_pause",
+                            busyKey: "sl_retry_norej_\(step.task_id)",
+                            action: "streamlined_retry_without_rejected",
                             payload: ["task_id": .string(step.task_id)]
                         )
                     }
-                }
-
-                HStack(spacing: 12) {
-                    if let se = step.scope_expansion, se.status == "pending" {
-                        Button {
-                            BridgeTheme.tapLight()
-                            onOpenScopeReview(se)
-                        } label: {
-                            Text("Chọn từng tệp chi tiết ›")
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundColor(BridgeTheme.primaryBlue)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    Spacer()
-                    Button(action: onOpenManualScope) {
-                        Text("+ Chọn thêm tệp khác")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundColor(BridgeTheme.textSecondary)
-                    }
-                    .buttonStyle(.plain)
                 }
             }
         } else if step.blocker_case == "verification_failed" {
@@ -1195,18 +1386,14 @@ private struct WorkflowTimelineStepRow: View {
 
                 HStack(spacing: 8) {
                     BusyActionButton(
-                        title: "Sửa lộ trình sau",
-                        icon: "arrow.triangle.branch",
+                        title: "Điều chỉnh kế hoạch",
+                        icon: "slider.horizontal.3",
                         style: .outline,
-                        isBusy: store.isActionBusy("sl_replan_\(step.task_id)"),
+                        isBusy: step.plan_adjustment_status == "loading",
                         isEnabled: store.isConnectedToPc,
                         fullWidth: true
                     ) {
-                        store.dispatchCommand(
-                            busyKey: "sl_replan_\(step.task_id)",
-                            action: "streamlined_propose_replan",
-                            payload: ["task_id": .string(step.task_id)]
-                        )
+                        onOpenPlanAdjustment()
                     }
 
                     BusyActionButton(
@@ -1267,7 +1454,7 @@ private struct WorkflowTimelineStepRow: View {
                 Image(systemName: "arrow.triangle.branch")
                     .font(.system(size: 12.5, weight: .bold))
                     .foregroundColor(BridgeTheme.primaryBlue)
-                Text("Đề xuất sửa lộ trình từ bước \(rp.from_step_number) (\(rp.old_total_steps) → \(rp.new_total_steps) bước)")
+                Text("Đề xuất điều chỉnh kế hoạch từ Bước \(rp.from_step_number) (\(rp.old_total_steps) → \(rp.new_total_steps) bước)")
                     .font(.system(size: 12.5, weight: .bold))
                     .foregroundColor(BridgeTheme.primaryBlue)
             }
@@ -1303,7 +1490,7 @@ private struct WorkflowTimelineStepRow: View {
 
             HStack(spacing: 8) {
                 BusyActionButton(
-                    title: "Duyệt lộ trình mới & Chạy tiếp",
+                    title: "Áp dụng vào quy trình này",
                     icon: "checkmark.circle.fill",
                     style: .primaryBlue,
                     isBusy: store.isActionBusy("sl_app_rp_\(step.task_id)"),
@@ -1313,12 +1500,15 @@ private struct WorkflowTimelineStepRow: View {
                     store.dispatchCommand(
                         busyKey: "sl_app_rp_\(step.task_id)",
                         action: "streamlined_apply_replan",
-                        payload: ["task_id": .string(step.task_id)]
+                        payload: [
+                            "task_id": .string(step.task_id),
+                            "auto_start": .bool(false)
+                        ]
                     )
                 }
 
                 BusyActionButton(
-                    title: "Giữ cũ",
+                    title: "Hủy",
                     style: .outline,
                     isBusy: store.isActionBusy("sl_dis_rp_\(step.task_id)"),
                     isEnabled: store.isConnectedToPc
@@ -1785,6 +1975,7 @@ struct FlowcardStepDetailSheet: View {
     let step: MobileOriginalStepDto
     let onSelectTurn: (MobileWorkflowTurnDto) -> Void
     let onOpenScopeReview: (MobileScopeExpansionDto) -> Void
+    var onOpenPermissionChecklist: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var questionText: String = ""
 
@@ -1876,7 +2067,18 @@ struct FlowcardStepDetailSheet: View {
                         }
                     }
 
-                    if let se = curStep.scope_expansion, se.status == "pending" {
+                    if !curStep.pending_permission_items.isEmpty, let onOpenPermissionChecklist {
+                        Button {
+                            onOpenPermissionChecklist()
+                        } label: {
+                            Text("Xem yêu cầu & Xử lý quyền (\(curStep.pending_permission_items.count)) ›")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity, minHeight: 46)
+                                .background(RoundedRectangle(cornerRadius: 11).fill(BridgeTheme.primaryBlue))
+                        }
+                        .buttonStyle(.plain)
+                    } else if let se = curStep.scope_expansion, se.status == "pending" {
                         Button {
                             onOpenScopeReview(se)
                         } label: {
@@ -1937,6 +2139,285 @@ struct FlowcardStepDetailSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Đóng") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Unified Permission Checklist Sheet & In-Place Plan Adjustment Sheet
+
+private struct PermissionChecklistSheetView: View {
+    @ObservedObject var store: MobileSyncStore
+    let step: MobileOriginalStepDto
+    let onOpenManualScope: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedIds: Set<String> = []
+
+    private var liveStep: MobileOriginalStepDto {
+        store.state.workflows.original_steps.first(where: { $0.task_id == step.task_id }) ?? step
+    }
+
+    var body: some View {
+        let items = liveStep.pending_permission_items
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    BridgeCard(background: BridgeTheme.amberSoft, border: BridgeTheme.amberBorder) {
+                        Text("Bước \(liveStep.step_number): \(liveStep.title)")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundColor(BridgeTheme.textPrimary)
+                        Text("Chọn chính xác từng quyền/tệp bạn đồng ý cấp phép cho lượt này. Nếu bấm Từ chối, quy trình sẽ KHÔNG tự chạy tiếp mà hiển thị 3 lựa chọn xử lý rõ ràng.")
+                            .font(.system(size: 12))
+                            .foregroundColor(BridgeTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if !liveStep.codex_explanation_vi.isEmpty {
+                        BridgeCard(background: BridgeTheme.primaryBlueSoft, border: BridgeTheme.primaryBlueBorder) {
+                            Text("Giải thích từ Codex")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(BridgeTheme.primaryBlue)
+                            Text(liveStep.codex_explanation_vi)
+                                .font(.system(size: 12))
+                                .foregroundColor(BridgeTheme.textPrimary)
+                        }
+                    }
+
+                    ForEach(items) { item in
+                        let checked = selectedIds.contains(item.item_id)
+                        Button {
+                            BridgeTheme.tapLight()
+                            if checked {
+                                selectedIds.remove(item.item_id)
+                            } else {
+                                selectedIds.insert(item.item_id)
+                            }
+                        } label: {
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: checked ? "checkmark.square.fill" : "square")
+                                    .font(.system(size: 19))
+                                    .foregroundColor(checked ? BridgeTheme.primaryBlue : BridgeTheme.textMuted)
+                                    .padding(.top, 1)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack {
+                                        Text(kindLabel(item.kind))
+                                            .font(.system(size: 10.5, weight: .bold))
+                                            .foregroundColor(BridgeTheme.primaryBlue)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Capsule().fill(BridgeTheme.primaryBlueSoft))
+                                        if !item.actor_label.isEmpty {
+                                            Text(item.actor_label)
+                                                .font(.system(size: 10.5))
+                                                .foregroundColor(BridgeTheme.textMuted)
+                                        }
+                                    }
+                                    Text(item.title)
+                                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                                        .foregroundColor(BridgeTheme.textPrimary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    if !item.reason_vi.isEmpty {
+                                        Text(item.reason_vi)
+                                            .font(.system(size: 11.5))
+                                            .foregroundColor(BridgeTheme.textSecondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(11)
+                            .background(RoundedRectangle(cornerRadius: 11).fill(BridgeTheme.bgSurface))
+                            .overlay(RoundedRectangle(cornerRadius: 11).stroke(checked ? BridgeTheme.primaryBlueBorder : BridgeTheme.borderSubtle, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    BusyActionButton(
+                        title: "Phê duyệt mục đã chọn & Tiếp tục",
+                        icon: "checkmark.shield.fill",
+                        style: .primaryBlue,
+                        isBusy: store.isActionBusy("perm_app_\(liveStep.task_id)"),
+                        isEnabled: store.isConnectedToPc && !selectedIds.isEmpty,
+                        fullWidth: true
+                    ) {
+                        var paths: [String] = []
+                        var cmds: [String] = []
+                        for item in items where selectedIds.contains(item.item_id) {
+                            if item.kind == "command" {
+                                cmds.append(item.title)
+                            } else {
+                                paths.append(item.title)
+                            }
+                        }
+                        store.dispatchCommand(
+                            busyKey: "perm_app_\(liveStep.task_id)",
+                            action: "streamlined_decide_permission_items",
+                            payload: [
+                                "task_id": .string(liveStep.task_id),
+                                "approve": .bool(true),
+                                "selected_paths": .array(paths.map { .string($0) }),
+                                "selected_commands": .array(cmds.map { .string($0) })
+                            ],
+                            onResponse: { resp in
+                                if resp.ok { dismiss() }
+                            }
+                        )
+                    }
+
+                    BusyActionButton(
+                        title: "Từ chối",
+                        icon: "xmark.circle.fill",
+                        style: .danger,
+                        isBusy: store.isActionBusy("perm_rej_\(liveStep.task_id)"),
+                        isEnabled: store.isConnectedToPc,
+                        fullWidth: true
+                    ) {
+                        store.dispatchCommand(
+                            busyKey: "perm_rej_\(liveStep.task_id)",
+                            action: "streamlined_decide_permission_items",
+                            payload: [
+                                "task_id": .string(liveStep.task_id),
+                                "approve": .bool(false)
+                            ],
+                            onResponse: { resp in
+                                if resp.ok { dismiss() }
+                            }
+                        )
+                    }
+
+                    HStack {
+                        BusyActionButton(
+                            title: "Nhờ Codex giải thích",
+                            icon: "sparkles",
+                            style: .outline,
+                            isBusy: store.isActionBusy("sl_explain_\(liveStep.task_id)"),
+                            isEnabled: store.isConnectedToPc,
+                            fullWidth: true
+                        ) {
+                            store.dispatchCommand(
+                                busyKey: "sl_explain_\(liveStep.task_id)",
+                                action: "streamlined_explain",
+                                payload: ["task_id": .string(liveStep.task_id)]
+                            )
+                        }
+                    }
+
+                    Button(action: onOpenManualScope) {
+                        Text("+ Chọn thêm tệp khác trong dự án")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(BridgeTheme.textSecondary)
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(14)
+            }
+            .background(BridgeTheme.bgCanvas)
+            .navigationTitle("Xử lý yêu cầu quyền")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Đóng") { dismiss() }
+                }
+            }
+            .onAppear {
+                selectedIds = Set(items.filter { $0.selected_by_default }.map { $0.item_id })
+                if selectedIds.isEmpty && !items.isEmpty {
+                    selectedIds = Set(items.map { $0.item_id })
+                }
+            }
+        }
+    }
+
+    private func kindLabel(_ kind: String) -> String {
+        switch kind {
+        case "command": return "Lệnh"
+        case "delete_file": return "Xóa tệp"
+        case "gui_or_tool": return "GUI / Công cụ"
+        default: return "Tệp phạm vi"
+        }
+    }
+}
+
+private struct PlanAdjustmentSheetView: View {
+    @ObservedObject var store: MobileSyncStore
+    let wf: MobileWorkflowsDto
+    let anchorTaskId: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var userRequest: String = ""
+
+    var body: some View {
+        let lockedSteps = wf.original_steps.filter { $0.counts_as_passed }
+        let targetTid = anchorTaskId.isEmpty
+            ? (wf.original_steps.first(where: { !$0.counts_as_passed })?.task_id ?? wf.active_task_id)
+            : anchorTaskId
+
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    BridgeCard(background: BridgeTheme.emeraldSoft, border: BridgeTheme.emeraldBorder) {
+                        Text("Các bước đã đạt (khóa cứng 100%, giữ nguyên trong quy trình này)")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundColor(BridgeTheme.emerald)
+                        if lockedSteps.isEmpty {
+                            Text("Chưa có bước nào hoàn thành — Codex sẽ điều chỉnh từ Bước 1.")
+                                .font(.system(size: 12))
+                                .foregroundColor(BridgeTheme.textSecondary)
+                        } else {
+                            ForEach(lockedSteps) { s in
+                                Text("✓ Bước \(s.step_number): \(s.title)")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(BridgeTheme.textPrimary)
+                            }
+                        }
+                    }
+
+                    BridgeCard(background: BridgeTheme.bgSurface) {
+                        Text("Yêu cầu điều chỉnh (không bắt buộc)")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(BridgeTheme.textPrimary)
+                        Text("Để trống nếu muốn Codex tự phân tích điểm chặn, các lượt đã chạy và quyền bị từ chối để đề xuất lộ trình mới ngay trong quy trình này.")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(BridgeTheme.textSecondary)
+                        TextEditor(text: $userRequest)
+                            .font(.system(size: 13))
+                            .frame(minHeight: 110)
+                            .padding(6)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(BridgeTheme.bgSubtle))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(BridgeTheme.borderSubtle, lineWidth: 1))
+                    }
+
+                    BusyActionButton(
+                        title: "Nhờ Codex lập phương án điều chỉnh",
+                        busyTitle: "Đang gửi yêu cầu...",
+                        icon: "sparkles",
+                        style: .primaryBlue,
+                        isBusy: store.isActionBusy("wf_adj_plan"),
+                        isEnabled: store.isConnectedToPc && !targetTid.isEmpty,
+                        fullWidth: true
+                    ) {
+                        store.dispatchCommand(
+                            busyKey: "wf_adj_plan",
+                            action: "streamlined_request_plan_adjustment",
+                            payload: [
+                                "task_id": .string(targetTid),
+                                "user_request": .string(userRequest)
+                            ],
+                            onResponse: { resp in
+                                if resp.ok { dismiss() }
+                            }
+                        )
+                    }
+                }
+                .padding(14)
+            }
+            .background(BridgeTheme.bgCanvas)
+            .navigationTitle("Điều chỉnh kế hoạch")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Hủy") { dismiss() }
                 }
             }
         }

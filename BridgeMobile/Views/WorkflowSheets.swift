@@ -20,11 +20,23 @@ struct TurnReportSheetView: View {
     }
 
     private var effectivePromptText: String {
-        fullPromptOverride ?? liveTurn.prompt_text
+        if let fullPromptOverride, !fullPromptOverride.isEmpty {
+            return fullPromptOverride
+        }
+        if let fullEntry = store.expandedFullTurnReports[liveTurn.turn_id], !fullEntry.prompt.isEmpty {
+            return fullEntry.prompt
+        }
+        return liveTurn.prompt_text
     }
 
     var body: some View {
         let turn = liveTurn
+        let fullEntry = store.expandedFullTurnReports[turn.turn_id]
+        let rawReportText = (fullEntry?.report.isEmpty == false) ? fullEntry!.report : turn.report_text
+        let viReportText = (fullEntry?.translatedVi.isEmpty == false) ? fullEntry!.translatedVi : turn.translated_report_vi
+        let isLoadingFullReport = store.loadingFullTurnIds.contains(turn.turn_id)
+        let isReportTruncated = (turn.report_truncated || turn.report_text.contains("[… Đã rút gọn")) && fullEntry == nil
+        let isAnalyzingTurn = (turn.turn_analysis?.status == "loading") || store.isActionBusy("an_turn_\(turn.turn_id)")
         let translateKey = turn.evidence_key
         let translating = turn.is_translating || (!translateKey.isEmpty && store.isActionBusy("tr_turn_\(turn.turn_id)"))
 
@@ -70,6 +82,62 @@ struct TurnReportSheetView: View {
                                     .foregroundStyle(BridgeTheme.textMuted)
                             }
                         }
+
+                        BusyActionButton(
+                            title: "Phân tích lượt này",
+                            busyTitle: "Đang phân tích (Helium/Hydrogen)...",
+                            icon: "wand.and.stars",
+                            style: .outline,
+                            isBusy: isAnalyzingTurn,
+                            isEnabled: store.isConnectedToPc,
+                            fullWidth: true
+                        ) {
+                            store.dispatchCommand(
+                                busyKey: "an_turn_\(turn.turn_id)",
+                                action: "streamlined_analyze_turn",
+                                payload: [
+                                    "task_id": .string(turn.task_id),
+                                    "turn_id": .string(turn.turn_id)
+                                ]
+                            )
+                        }
+
+                        if let ta = turn.turn_analysis {
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(spacing: 6) {
+                                    if ta.status == "loading" {
+                                        ProgressView().controlSize(.mini)
+                                    } else {
+                                        Image(systemName: ta.status == "error" ? "exclamationmark.triangle.fill" : "wand.and.stars")
+                                            .font(.system(size: 11.5, weight: .bold))
+                                            .foregroundStyle(ta.status == "error" ? BridgeTheme.dangerRed : BridgeTheme.primaryBlue)
+                                    }
+                                    Text("Phân tích lượt · \(ta.agent_label.isEmpty ? "Helium/Hydrogen" : ta.agent_label)")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundStyle(ta.status == "error" ? BridgeTheme.dangerRed : BridgeTheme.primaryBlue)
+                                    Spacer()
+                                    if !ta.updated_at_label.isEmpty {
+                                        Text(ta.updated_at_label)
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(BridgeTheme.textMuted)
+                                    }
+                                }
+                                if ta.status == "loading" {
+                                    Text("Đang đọc toàn bộ dữ liệu lượt chạy và tóm tắt bằng tác nhân nhẹ...")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(BridgeTheme.textSecondary)
+                                } else if !ta.analysis_vi.isEmpty {
+                                    Text(ta.analysis_vi)
+                                        .font(.system(size: 12.2))
+                                        .foregroundStyle(BridgeTheme.textPrimary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .padding(9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 9).fill(ta.status == "error" ? BridgeTheme.dangerSoft : BridgeTheme.primaryBlueSoft))
+                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(ta.status == "error" ? BridgeTheme.dangerBorder : BridgeTheme.primaryBlueBorder, lineWidth: 1))
+                        }
                     }
 
                     BridgeCard {
@@ -80,10 +148,10 @@ struct TurnReportSheetView: View {
 
                             Spacer()
 
-                            if turn.has_report && !turn.report_text.isEmpty {
+                            if turn.has_report && !rawReportText.isEmpty {
                                 if !translateKey.isEmpty {
                                     Button {
-                                        if !turn.translated_report_vi.isEmpty {
+                                        if !viReportText.isEmpty {
                                             showViReport.toggle()
                                         } else {
                                             showViReport = true
@@ -92,7 +160,7 @@ struct TurnReportSheetView: View {
                                                 action: "translate_text",
                                                 payload: [
                                                     "source_key": .string(translateKey),
-                                                    "text": .string(turn.report_text)
+                                                    "text": .string(rawReportText)
                                                 ]
                                             )
                                         }
@@ -100,7 +168,7 @@ struct TurnReportSheetView: View {
                                         Label(
                                             translating
                                                 ? "Đang dịch..."
-                                                : (!turn.translated_report_vi.isEmpty && showViReport ? "Bản gốc" : "Dịch TV"),
+                                                : (!viReportText.isEmpty && showViReport ? "Bản gốc" : "Dịch TV"),
                                             systemImage: "globe"
                                         )
                                         .font(.system(size: 11.5, weight: .semibold))
@@ -111,9 +179,9 @@ struct TurnReportSheetView: View {
                                 }
 
                                 Button {
-                                    let txt = (!turn.translated_report_vi.isEmpty && showViReport)
-                                        ? turn.translated_report_vi
-                                        : turn.report_text
+                                    let txt = (!viReportText.isEmpty && showViReport)
+                                        ? viReportText
+                                        : rawReportText
                                     store.copyToClipboard(txt)
                                 } label: {
                                     Label("Chép", systemImage: "doc.on.doc")
@@ -124,7 +192,7 @@ struct TurnReportSheetView: View {
                             }
                         }
 
-                        if !turn.translation_error.isEmpty && turn.translated_report_vi.isEmpty && !translating {
+                        if !turn.translation_error.isEmpty && viReportText.isEmpty && !translating {
                             Text("⚠️ Lỗi dịch TV: \(turn.translation_error)")
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(BridgeTheme.dangerRed)
@@ -141,15 +209,29 @@ struct TurnReportSheetView: View {
                                 .background(BridgeTheme.amberSoft)
                                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         } else {
-                            let repDisplay = (!turn.translated_report_vi.isEmpty && showViReport)
-                                ? turn.translated_report_vi
-                                : turn.report_text
+                            let repDisplay = (!viReportText.isEmpty && showViReport)
+                                ? viReportText
+                                : rawReportText
                             Style3BFormattedDocumentView(
                                 store: store,
-                                documentId: "turn_rep_\(turn.turn_id)_\(showViReport ? "vi" : "raw")",
+                                documentId: "turn_rep_\(turn.turn_id)_\(showViReport ? "vi" : "raw")_\(fullEntry != nil ? "full" : "prev")",
                                 rawText: repDisplay,
                                 isError: turn.outcome_tone == "red"
                             )
+
+                            if isReportTruncated {
+                                BusyActionButton(
+                                    title: "Xem đầy đủ báo cáo lượt này",
+                                    busyTitle: "Đang tải toàn bộ báo cáo...",
+                                    icon: "doc.text.magnifyingglass",
+                                    style: .outline,
+                                    isBusy: isLoadingFullReport,
+                                    isEnabled: store.isConnectedToPc,
+                                    fullWidth: true
+                                ) {
+                                    store.fetchFullTurnReport(taskId: turn.task_id, turnId: turn.turn_id)
+                                }
+                            }
                         }
                     }
 

@@ -179,8 +179,8 @@ struct InteractionView: View {
 
                                     VStack(alignment: .leading, spacing: 2) {
                                         HStack(spacing: 6) {
-                                            Text(wf.task_id)
-                                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                            Text(wf.created_at_label.isEmpty ? wf.task_id : wf.created_at_label)
+                                                .font(.system(size: 12, weight: .bold))
                                                 .foregroundColor(BridgeTheme.textPrimary)
                                             Text(wf.state_label.isEmpty ? "Đang theo dõi" : wf.state_label)
                                                 .font(.system(size: 11, weight: .semibold))
@@ -884,16 +884,14 @@ struct InteractionThreadDetailView: View {
             let trimmed = draftBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
 
             VStack(spacing: 8) {
-                // Section 11: 5 explicit modes in Kênh chung (default = Trao đổi; zero auto mode-switch!)
+                // Clean 3-mode selector in Kênh chung (Điều chỉnh kế hoạch & Kiểm tra chất lượng live inside Workflows!)
                 if isGroup || isCodex {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 7) {
                             ForEach([
                                 ("exchange", "Trao đổi"),
                                 ("survey", "Khảo sát"),
-                                ("quality_check", "Kiểm tra chất lượng"),
-                                ("plan", "Lập kế hoạch"),
-                                ("adjust_plan", "Điều chỉnh kế hoạch")
+                                ("plan", "Lập kế hoạch")
                             ], id: \.0) { modeId, modeTitle in
                                 Button {
                                     BridgeTheme.tapLight()
@@ -973,14 +971,12 @@ struct InteractionThreadDetailView: View {
                     }
                 }
 
-                if (isGroup || isCodex) && !store.state.v31_mode_suggestion.isEmpty {
+                if (isGroup || isCodex) && !store.state.v31_mode_suggestion.isEmpty && ["survey", "plan"].contains(store.state.v31_mode_suggestion) {
                     let sug = store.state.v31_mode_suggestion
                     let sugLabel: String = {
                         switch sug {
                         case "survey": return "Khảo sát"
-                        case "quality_check": return "Kiểm tra chất lượng"
                         case "plan": return "Lập kế hoạch"
-                        case "adjust_plan": return "Điều chỉnh kế hoạch"
                         default: return "Trao đổi"
                         }
                     }()

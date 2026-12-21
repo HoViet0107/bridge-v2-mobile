@@ -86,6 +86,10 @@ final class MobileSyncStore: ObservableObject {
     private var pathMonitor: NWPathMonitor?
     private let pathMonitorQueue = DispatchQueue(label: "com.bridgev2.mobile.nwpath")
     private var lastSatisfiedInterfaceSummary: String = ""
+    @Published var expandedFullMessages: [String: (body: String, translatedVi: String)] = [:]
+    @Published var loadingFullMessageUids: Set<String> = []
+    @Published var expandedFullTurnReports: [String: (report: String, translatedVi: String, prompt: String)] = [:]
+    @Published var loadingFullTurnIds: Set<String> = []
     private var lastDiscoveryPollAt: Date = .distantPast
     private var isDeltaCatchUpInFlight: Bool = false
     private var attachmentImageCache: [String: UIImage] = [:]
@@ -277,7 +281,7 @@ final class MobileSyncStore: ObservableObject {
         let discTopic = ep.discoveryTopic.trimmingCharacters(in: .whitespacesAndNewlines)
         let tk = ep.tunnelKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !discServer.isEmpty, !discTopic.isEmpty, tk.count >= 16 else { return false }
-        if !force && Date().timeIntervalSince(lastDiscoveryPollAt) < 4.0 {
+        if !force && Date().timeIntervalSince(lastDiscoveryPollAt) < 15.0 {
             return false
         }
         lastDiscoveryPollAt = Date()
@@ -832,7 +836,7 @@ final class MobileSyncStore: ObservableObject {
 
         pingTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 25_000_000_000)
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
                 if Task.isCancelled { break }
                 let t0 = Date()
                 self?.wsTask?.sendPing { err in
@@ -872,7 +876,10 @@ final class MobileSyncStore: ObservableObject {
                 baselineSeq: baselineSeq,
                 latestState: env.state,
                 masterEnabled: effectiveSettings.notifications_enabled,
-                soundEnabled: effectiveSettings.sound_notifications_enabled
+                soundEnabled: effectiveSettings.sound_notifications_enabled,
+                activeTab: selectedTab,
+                activeChannel: selectedChannel,
+                viewedWorkflowId: viewedWorkflowId
             )
         } else if let st = env.state {
             notificationCenter.reconcile(against: st)
@@ -1674,6 +1681,69 @@ final class MobileSyncStore: ObservableObject {
         } catch {
             return nil
         }
+    }
+
+    /// Fetches full untruncated message body + Vietnamese translation on demand from PC.
+    func fetchFullMessage(slotId: String, messageUid: String, messageId: UInt64) {
+        guard !messageUid.isEmpty, !loadingFullMessageUids.contains(messageUid) else { return }
+        loadingFullMessageUids.insert(messageUid)
+        dispatchCommand(
+            busyKey: "full_msg_\(messageUid)",
+            action: "read_full_message",
+            payload: [
+                "slot_id": .string(slotId),
+                "message_uid": .string(messageUid),
+                "message_id": .int(Int(messageId))
+            ],
+            successToast: "",
+            onError: { [weak self] _ in
+                self?.loadingFullMessageUids.remove(messageUid)
+            },
+            onResponse: { [weak self] resp in
+                guard let self else { return }
+                self.loadingFullMessageUids.remove(messageUid)
+                guard let obj = resp.data else { return }
+                var body = ""
+                var tr = ""
+                if case .string(let b) = obj["body"] { body = b }
+                if case .string(let t) = obj["translated_vi"] { tr = t }
+                if !body.isEmpty {
+                    self.expandedFullMessages[messageUid] = (body: body, translatedVi: tr)
+                }
+            }
+        )
+    }
+
+    /// Fetches full untruncated turn report & prompt on demand from PC.
+    func fetchFullTurnReport(taskId: String, turnId: String) {
+        guard !turnId.isEmpty, !loadingFullTurnIds.contains(turnId) else { return }
+        loadingFullTurnIds.insert(turnId)
+        dispatchCommand(
+            busyKey: "full_turn_\(turnId)",
+            action: "read_full_turn_report",
+            payload: [
+                "task_id": .string(taskId),
+                "turn_id": .string(turnId)
+            ],
+            successToast: "",
+            onError: { [weak self] _ in
+                self?.loadingFullTurnIds.remove(turnId)
+            },
+            onResponse: { [weak self] resp in
+                guard let self else { return }
+                self.loadingFullTurnIds.remove(turnId)
+                guard let obj = resp.data else { return }
+                var rep = ""
+                var tr = ""
+                var pr = ""
+                if case .string(let r) = obj["report_text"] { rep = r }
+                if case .string(let t) = obj["translated_report_vi"] { tr = t }
+                if case .string(let p) = obj["prompt_text"] { pr = p }
+                if !rep.isEmpty || !pr.isEmpty {
+                    self.expandedFullTurnReports[turnId] = (report: rep, translatedVi: tr, prompt: pr)
+                }
+            }
+        )
     }
 
     /// Downloads a step attachment generated by Carbon (`npm run dev` output, screenshot, WAV, log, etc.) to a local temp URL for Share/Save.
