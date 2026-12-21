@@ -519,6 +519,7 @@ struct MobileSyncStateDto: Codable, Equatable {
     var allow_subagent_direct_call: Bool
     var domain_revisions: [String: UInt64]
     var v31_mode_suggestion: String
+    var v31_survey_target: String
 
     init(
         server_boot_id: String = "",
@@ -545,7 +546,8 @@ struct MobileSyncStateDto: Codable, Equatable {
         luna_effort: String = "low",
         allow_subagent_direct_call: Bool = false,
         domain_revisions: [String: UInt64] = ["workflow": 1, "chat": 1, "grants": 1, "artifacts": 1, "commit": 1, "quality": 1],
-        v31_mode_suggestion: String = ""
+        v31_mode_suggestion: String = "",
+        v31_survey_target: String = "auto"
     ) {
         self.server_boot_id = server_boot_id
         self.seq_id = seq_id
@@ -572,6 +574,7 @@ struct MobileSyncStateDto: Codable, Equatable {
         self.allow_subagent_direct_call = allow_subagent_direct_call
         self.domain_revisions = domain_revisions
         self.v31_mode_suggestion = v31_mode_suggestion
+        self.v31_survey_target = v31_survey_target
     }
 
     init(from decoder: Decoder) throws {
@@ -604,6 +607,7 @@ struct MobileSyncStateDto: Codable, Equatable {
         self.domain_revisions = (try? c.decode([String: UInt64].self, forKey: .domain_revisions))
             ?? ["workflow": 1, "chat": 1, "grants": 1, "artifacts": 1, "commit": 1, "quality": 1]
         self.v31_mode_suggestion = (try? c.decode(String.self, forKey: .v31_mode_suggestion)) ?? ""
+        self.v31_survey_target = (try? c.decodeIfPresent(String.self, forKey: .v31_survey_target)) ?? "auto"
     }
 
     static let empty = MobileSyncStateDto(

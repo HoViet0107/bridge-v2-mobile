@@ -917,6 +917,60 @@ struct InteractionThreadDetailView: View {
                         }
                         .padding(.horizontal, 14)
                     }
+                    // Section 11: Survey target picker (auto | hydrogen | helium) when Khảo sát mode is active
+                    if store.chatMode == "survey" {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                Text("Khảo sát bằng:")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(BridgeTheme.textSecondary)
+                                ForEach([
+                                    ("auto", "Tự động"),
+                                    ("hydrogen", "02 · Hydrogen"),
+                                    ("helium", "06 · Helium")
+                                ], id: \.0) { tId, tTitle in
+                                    let isSelected = store.surveyTarget == tId
+                                    let isOnline: Bool = {
+                                        if tId == "hydrogen" {
+                                            return store.state.slots.first(where: { $0.slot_id == "hydrogen" })?.is_connected ?? false
+                                        } else if tId == "helium" {
+                                            return store.state.slots.first(where: { $0.slot_id == "agent6" })?.is_connected ?? false
+                                        } else {
+                                            return store.state.slots.contains(where: { ($0.slot_id == "hydrogen" || $0.slot_id == "agent6") && $0.is_connected })
+                                        }
+                                    }()
+                                    Button {
+                                        BridgeTheme.tapLight()
+                                        store.surveyTarget = tId
+                                        store.dispatchCommand(
+                                            busyKey: "survey_target",
+                                            action: "v31_set_survey_target",
+                                            payload: ["survey_target": .string(tId)]
+                                        )
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Circle()
+                                                .fill(isOnline ? BridgeTheme.emerald : BridgeTheme.textMuted)
+                                                .frame(width: 6, height: 6)
+                                            Text(tTitle)
+                                                .font(.system(size: 11, weight: .bold))
+                                        }
+                                        .foregroundColor(isSelected ? Color(red: 14 / 255, green: 116 / 255, blue: 144 / 255) : BridgeTheme.textPrimary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            Capsule().fill(isSelected ? Color(red: 236 / 255, green: 254 / 255, blue: 255 / 255) : BridgeTheme.bgSubtle)
+                                        )
+                                        .overlay(
+                                            Capsule().stroke(isSelected ? Color(red: 8 / 255, green: 145 / 255, blue: 178 / 255) : BridgeTheme.borderSubtle, lineWidth: 1)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                        }
+                    }
                 }
 
                 if (isGroup || isCodex) && !store.state.v31_mode_suggestion.isEmpty {
@@ -964,7 +1018,7 @@ struct InteractionThreadDetailView: View {
                                 ? "Mô tả điều chỉnh kế hoạch..."
                                 : (store.chatMode == "quality_check"
                                     ? "Mô tả phạm vi cần kiểm tra chất lượng / bảo mật (chỉ đọc)..."
-                                    : (store.chatMode == "survey" ? "Mô tả nội dung cần khảo sát (codebase / công nghệ, chỉ đọc)..." : "Trao đổi với Codex..."))),
+                                    : (store.chatMode == "survey" ? "Nhập nội dung để Hydrogen / Helium khảo sát chỉ đọc..." : "Trao đổi với Codex..."))),
                         text: draftBinding,
                         axis: .vertical
                     )
@@ -983,12 +1037,13 @@ struct InteractionThreadDetailView: View {
                     .focused($composerFocused)
 
                     if isSendingSlotBusy {
+                        let activeBusySlotId = store.state.slots.first(where: { $0.is_busy || $0.is_cancelling })?.slot_id ?? targetSlotId
                         Button {
                             BridgeTheme.notifyWarning()
                             store.cancelLocalAndRemote(
-                                busyKey: "send_msg_\(targetSlotId)",
+                                busyKey: "send_msg_\(activeBusySlotId)",
                                 remoteCancelAction: "cancel_slot_turn",
-                                payload: ["slot_id": .string(targetSlotId)]
+                                payload: ["slot_id": .string(activeBusySlotId)]
                             )
                         } label: {
                             Image(systemName: "stop.fill")
@@ -1014,7 +1069,8 @@ struct InteractionThreadDetailView: View {
                                     "target": .string(targetSend),
                                     "text": .string(textToSend),
                                     "ask_plan": .bool((isGroup || isCodex) && store.chatMode == "plan"),
-                                    "chat_mode": .string(store.chatMode)
+                                    "chat_mode": .string(store.chatMode),
+                                    "survey_target": .string(store.surveyTarget)
                                 ]
                             ) { _ in
                                 // Keep UI clear on error feedback; user can retype or resend

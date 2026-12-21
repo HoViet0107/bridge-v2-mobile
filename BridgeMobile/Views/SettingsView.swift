@@ -114,7 +114,7 @@ struct SettingsView: View {
                                 icon: "cpu",
                                 tint: BridgeTheme.primaryBlue,
                                 title: "3. Đặc vụ (6 Slot)",
-                                subtitle: "Codex, Hydrogen, Neon, Carbon, Con & Agent 6",
+                                subtitle: "Codex, Hydrogen, Neon, Carbon, Con & Helium",
                                 destination: Settings03AgentsView(store: store)
                             )
                             Divider().padding(.leading, 48)
@@ -590,7 +590,7 @@ struct Settings03AgentsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 BridgeCard {
-                    Text("Danh sách 6 Slot (5 Slot chính + Agent 6 ngoài luồng)")
+                    Text("Danh sách 6 Slot (5 Slot chính + Helium khảo sát)")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(BridgeTheme.textPrimary)
 

@@ -23,6 +23,7 @@ final class MobileSyncStore: ObservableObject {
     @Published var selectedAgentSlotId: String = "neon"
     // V3.1 Decision 2.1: Default chat mode is always "exchange" (Trao đổi); direct subagent call removed.
     @Published var chatMode: String = "exchange"
+    @Published var surveyTarget: String = "auto"
     @Published var askCodexForPlan: Bool = false
     @Published var viewedWorkflowId: String = ""
     @Published var revisionConflictMessage: String = ""

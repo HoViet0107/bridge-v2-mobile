@@ -90,13 +90,13 @@ enum BridgeTheme {
                 isWorkflowOnly: false,
                 fg: colors.fg, bg: colors.bg, border: colors.border
             )
-        case "agent6", "agent_6", "agent-6":
+        case "agent6", "agent_6", "agent-6", "helium":
             return SlotIdentity(
                 slotId: "agent6",
                 slotNumber: "06",
-                shortName: displayName?.isEmpty == false ? displayName! : "Agent 6",
-                symbol: "cpu",
-                roleLabel: roleLabel?.isEmpty == false ? roleLabel! : "Phản biện ngoài luồng",
+                shortName: displayName?.isEmpty == false ? displayName! : "Helium",
+                symbol: "atom",
+                roleLabel: roleLabel?.isEmpty == false ? roleLabel! : "Khảo sát & Phụ trợ (Gemini Helium)",
                 isWorkflowOnly: true,
                 fg: colors.fg, bg: colors.bg, border: colors.border
             )

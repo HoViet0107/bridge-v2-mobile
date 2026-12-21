@@ -122,9 +122,9 @@ struct AgentsView: View {
                                 }
                             }
 
-                            // Separated Agent 6 Standalone Card (12)
+                            // Separated Helium (Slot 06) Survey & Helper Card
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("Agent phụ trợ ngoài luồng chính")
+                                Text("Khảo sát nhanh & Phụ trợ ngoài luồng chính (Helium)")
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundColor(BridgeTheme.textSecondary)
                                     .padding(.horizontal, 2)
@@ -146,10 +146,10 @@ struct AgentsView: View {
                                                         .foregroundColor(BridgeTheme.slotAccent("agent6").fg)
                                                 )
                                             VStack(alignment: .leading, spacing: 2) {
-                                                Text("Agent 6 · Slot 06")
+                                                Text("Helium · Slot 06")
                                                     .font(.system(size: 14, weight: .bold))
                                                     .foregroundColor(BridgeTheme.textPrimary)
-                                                Text("Chỉ hoạt động bên trong Quy trình · Chưa khởi tạo trên phiên hiện tại")
+                                                Text("Gemini Helium · Khảo sát chỉ đọc & phụ trợ ngoài quy trình")
                                                     .font(.system(size: 12))
                                                     .foregroundColor(BridgeTheme.textSecondary)
                                             }
