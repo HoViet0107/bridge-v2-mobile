@@ -687,6 +687,9 @@ struct MobilePlanCardDto: Codable, Equatable {
         self.target_paths = (try? c.decode([String].self, forKey: .target_paths)) ?? []
         self.executor_slot = (try? c.decode(String.self, forKey: .executor_slot)) ?? "neon"
         self.verifier_slot = (try? c.decode(String.self, forKey: .verifier_slot)) ?? "carbon"
+        self.created_at_label = (try? c.decodeIfPresent(String.self, forKey: .created_at_label)) ?? ""
+        self.created_at_full_label = (try? c.decodeIfPresent(String.self, forKey: .created_at_full_label)) ?? ""
+        self.display_title = (try? c.decodeIfPresent(String.self, forKey: .display_title)) ?? ""
         self.steps_summary = (try? c.decode([String].self, forKey: .steps_summary)) ?? []
         self.is_valid = (try? c.decode(Bool.self, forKey: .is_valid)) ?? true
         self.validation_warning = (try? c.decode(String.self, forKey: .validation_warning)) ?? ""
