@@ -1,0 +1,163 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: #f7f8fa;
+  color: #0f172a;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+.safe-pt {
+  padding-top: var(--safe-top);
+}
+
+.safe-pb {
+  padding-bottom: var(--safe-bottom);
+}
+
+.scroll-ios {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+/* Hide scrollbars on horizontal filter/mode pills */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Markdown & wide GFM tables — never truncate or clip horizontally */
+.bridge-md {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #0f172a;
+  word-break: break-word;
+}
+.bridge-md p {
+  margin: 0 0 0.55em 0;
+}
+.bridge-md p:last-child {
+  margin-bottom: 0;
+}
+.bridge-md h1,
+.bridge-md h2,
+.bridge-md h3,
+.bridge-md h4 {
+  font-weight: 700;
+  color: #0f172a;
+  margin: 0.7em 0 0.35em 0;
+  line-height: 1.3;
+}
+.bridge-md h1 { font-size: 17px; }
+.bridge-md h2 { font-size: 15.5px; }
+.bridge-md h3 { font-size: 14.2px; }
+.bridge-md ul,
+.bridge-md ol {
+  margin: 0.25em 0 0.6em 0;
+  padding-left: 1.25em;
+}
+.bridge-md li {
+  margin: 0.18em 0;
+}
+.bridge-md blockquote {
+  margin: 0.45em 0;
+  padding: 6px 10px;
+  border-left: 3px solid #2563eb;
+  background: #eff6ff;
+  border-radius: 0 8px 8px 0;
+  color: #334155;
+}
+.bridge-md code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  background: #f1f5f9;
+  color: #0f172a;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid #e2e8f0;
+}
+.bridge-md pre {
+  margin: 0.5em 0;
+  padding: 10px;
+  border-radius: 10px;
+  background: #0f172a;
+  color: #f8fafc;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.bridge-md pre code {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  padding: 0;
+  font-size: 11.8px;
+}
+.bridge-md a {
+  color: #2563eb;
+  text-decoration: underline;
+  word-break: break-all;
+}
+.bridge-md-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 0.55em 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #ffffff;
+}
+.bridge-md-table-wrap table {
+  border-collapse: collapse;
+  width: max-content;
+  min-width: 100%;
+  font-size: 12.2px;
+}
+.bridge-md-table-wrap th,
+.bridge-md-table-wrap td {
+  padding: 7px 10px;
+  border-bottom: 1px solid #e2e8f0;
+  border-right: 1px solid #f1f5f9;
+  text-align: left;
+  vertical-align: top;
+  white-space: normal;
+  min-width: 110px;
+  max-width: 320px;
+}
+.bridge-md-table-wrap th {
+  background: #f8fafc;
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+}
+.bridge-md-table-wrap tr:last-child td {
+  border-bottom: 0;
+}
+.bridge-md-table-wrap th:last-child,
+.bridge-md-table-wrap td:last-child {
+  border-right: 0;
+}
+.bridge-md hr {
+  border: 0;
+  border-top: 1px solid #e2e8f0;
+  margin: 0.7em 0;
+}

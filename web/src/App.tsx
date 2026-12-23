@@ -1,0 +1,179 @@
+import React, { useState } from 'react';
+import { Cpu, FileText, GitBranch, MessageSquare, Settings, Share, X } from 'lucide-react';
+import { BridgeStoreProvider, useBridgeStore } from './core/syncStore';
+import { InteractionView } from './views/InteractionView';
+import { WorkflowsView } from './views/WorkflowsView';
+import { AgentsView } from './views/AgentsView';
+import { ArtifactsView } from './views/ArtifactsView';
+import { SettingsView } from './views/SettingsView';
+import { PairingModal } from './components/PairingModal';
+import { ProjectSelectorSheet } from './components/ProjectSelectorSheet';
+import { NotificationsCenterSheet } from './components/NotificationsCenterSheet';
+import { NotifGlyph } from './components/UiAtoms';
+
+const TABS = [
+  { id: 0, label: 'Tương tác', icon: MessageSquare },
+  { id: 1, label: 'Quy trình', icon: GitBranch },
+  { id: 2, label: 'Đặc vụ', icon: Cpu },
+  { id: 3, label: 'Thành phẩm', icon: FileText },
+  { id: 4, label: 'Cài đặt', icon: Settings },
+];
+
+const A2HS_DISMISS_KEY = 'bridge_pwa_a2hs_dismissed_v1';
+
+const AppShell: React.FC = () => {
+  const store = useBridgeStore();
+  const [showA2hsTip, setShowA2hsTip] = useState<boolean>(() => {
+    try {
+      const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+      const isStandalone =
+        window.matchMedia('(display-mode: standalone)').matches ||
+        (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+      return isIos && !isStandalone && localStorage.getItem(A2HS_DISMISS_KEY) !== '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const hideTabBar =
+    (store.selectedTab === 0 && Boolean(store.interactionOpenChannel)) ||
+    (store.selectedTab === 1 && Boolean(store.viewedWorkflowId));
+
+  return (
+    <div className="h-[100dvh] w-full max-w-[600px] mx-auto flex flex-col bg-[#F7F8FA] relative overflow-hidden shadow-sm">
+      {/* Main Tab Body */}
+      <main className="flex-1 min-h-0 flex flex-col">
+        {store.selectedTab === 0 && <InteractionView />}
+        {store.selectedTab === 1 && <WorkflowsView />}
+        {store.selectedTab === 2 && <AgentsView />}
+        {store.selectedTab === 3 && <ArtifactsView />}
+        {store.selectedTab === 4 && <SettingsView />}
+      </main>
+
+      {/* One-time iOS Safari Add-to-Home-Screen Helper */}
+      {showA2hsTip && !hideTabBar && (
+        <div className="mx-3 mb-2 p-2.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] flex items-center gap-2 text-[11.5px] text-[#1E3A8A]">
+          <Share className="w-4 h-4 text-[#2563EB] shrink-0" />
+          <span className="flex-1">
+            Mẹo iPhone: bấm <b>Chia sẻ → Thêm vào Màn hình chính</b> để dùng toàn màn hình vĩnh viễn không cần SideStore.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setShowA2hsTip(false);
+              try {
+                localStorage.setItem(A2HS_DISMISS_KEY, '1');
+              } catch {
+                // ignore
+              }
+            }}
+            className="text-[#475569] p-1"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Uniform 5-Tab Bottom Bar */}
+      {!hideTabBar && (
+        <nav className="bg-white border-t border-[#E2E8F0] safe-pb shrink-0">
+          <div className="grid grid-cols-5 h-[58px]">
+            {TABS.map((t) => {
+              const Icon = t.icon;
+              const active = store.selectedTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => store.setSelectedTab(t.id)}
+                  className={`flex flex-col items-center justify-center gap-0.5 ${
+                    active ? 'text-[#2563EB]' : 'text-[#64748B]'
+                  }`}
+                >
+                  <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 1.9} />
+                  <span className={`text-[10px] leading-tight ${active ? 'font-bold' : 'font-medium'}`}>
+                    {t.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
+
+      {/* In-App Notification Banner (Top Overlay — only N2/N3/N4 actionable/important alerts) */}
+      {store.activeBanner && (
+        <div className="fixed top-2 left-1/2 -translate-x-1/2 w-[calc(100%-20px)] max-w-[560px] z-50 safe-pt">
+          <div
+            onClick={() => store.openBanner(store.activeBanner!)}
+            className="cursor-pointer bg-white rounded-2xl p-3 shadow-xl border flex items-start gap-2.5"
+            style={{
+              borderColor:
+                store.activeBanner.variant === 'criticalAlert'
+                  ? '#FECACA'
+                  : store.activeBanner.variant === 'decisionRequired'
+                  ? '#FDE68A'
+                  : '#BFDBFE',
+            }}
+          >
+            <div className="w-8 h-8 rounded-full bg-[#F1F5F9] flex items-center justify-center shrink-0">
+              <NotifGlyph title={store.activeBanner.title} tone={store.activeBanner.tone} size={18} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[13px] font-bold text-[#0F172A] truncate">{store.activeBanner.title}</div>
+              {store.activeBanner.body && (
+                <div className="text-[11.5px] text-[#475569] line-clamp-2">{store.activeBanner.body}</div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                store.dismissBanner();
+              }}
+              className="text-[#64748B] p-1 shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Transient Bottom Action Toast */}
+      {store.toast && (
+        <div className="fixed bottom-[70px] left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[540px] z-50 pointer-events-auto">
+          <div
+            onClick={() => store.dismissToast()}
+            className="rounded-xl px-3.5 py-2.5 shadow-lg text-[12.5px] font-semibold flex items-center justify-between gap-2 text-white"
+            style={{
+              backgroundColor:
+                store.toast.tone === 'green'
+                  ? '#15803D'
+                  : store.toast.tone === 'red'
+                  ? '#DC2626'
+                  : store.toast.tone === 'amber'
+                  ? '#D97706'
+                  : '#2563EB',
+            }}
+          >
+            <span className="leading-snug">{store.toast.message}</span>
+            <X className="w-4 h-4 shrink-0 opacity-85" />
+          </div>
+        </div>
+      )}
+
+      {/* Shared Modals / Sheets */}
+      <PairingModal />
+      <ProjectSelectorSheet />
+      <NotificationsCenterSheet />
+    </div>
+  );
+};
+
+export const App: React.FC = () => (
+  <BridgeStoreProvider>
+    <AppShell />
+  </BridgeStoreProvider>
+);
+
+export default App;
