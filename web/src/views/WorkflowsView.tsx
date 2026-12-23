@@ -776,6 +776,8 @@ const StepFlowcard: React.FC<{
 }> = ({ step, isLast, actionBusy, onOpenDetail, onOpenPermissions, onOpenAdjust, onSelectTurn, onPreviewAtt }) => {
   const store = useBridgeStore();
   const [showTurns, setShowTurns] = useState(false);
+  const [expandObj, setExpandObj] = useState(false);
+  const [expandAnalysis, setExpandAnalysis] = useState(false);
   const [commitMsg, setCommitMsg] = useState(step.commit_suggestion?.commit_message || '');
 
   useEffect(() => {
@@ -846,11 +848,22 @@ const StepFlowcard: React.FC<{
           </button>
 
           {step.counts_as_passed ? (
-            <div className="flex items-start gap-2 p-2.5 rounded-xl bg-[#F0FDF4] text-[12px] text-[#334155]">
-              <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0 mt-0.5" />
-              <span className="line-clamp-2">
-                {step.objective || 'Bước này đã hoàn thành và được khóa xanh an toàn.'}
-              </span>
+            <div className="flex flex-col gap-1 p-2.5 rounded-xl bg-[#F0FDF4] text-[12px] text-[#334155]">
+              <div className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0 mt-0.5" />
+                <span className={expandObj ? 'whitespace-pre-wrap' : 'line-clamp-2'}>
+                  {step.objective || 'Bước này đã hoàn thành và được khóa xanh an toàn.'}
+                </span>
+              </div>
+              {step.objective && step.objective.length > 140 && (
+                <button
+                  type="button"
+                  onClick={() => setExpandObj((v) => !v)}
+                  className="self-start pl-6 text-[11px] font-bold text-[#15803D]"
+                >
+                  {expandObj ? 'Thu gọn ▴' : 'Xem đầy đủ ▾'}
+                </button>
+              )}
             </div>
           ) : !step.blocker_case && !step.needs_attention && !step.needs_reverify && !step.needs_reassessment ? (
             <div
@@ -873,7 +886,22 @@ const StepFlowcard: React.FC<{
                       : 'Đang chờ hoàn tất các bước trước.')}
                 </span>
               </div>
-              {step.objective && <div className="text-[11.5px] text-[#475569] line-clamp-2">{step.objective}</div>}
+              {step.objective && (
+                <>
+                  <div className={`text-[11.5px] text-[#475569] ${expandObj ? 'whitespace-pre-wrap' : 'line-clamp-2'}`}>
+                    {step.objective}
+                  </div>
+                  {step.objective.length > 140 && (
+                    <button
+                      type="button"
+                      onClick={() => setExpandObj((v) => !v)}
+                      className="self-start text-[11px] font-bold text-[#2563EB]"
+                    >
+                      {expandObj ? 'Thu gọn ▴' : 'Xem đầy đủ ▾'}
+                    </button>
+                  )}
+                </>
+              )}
             </div>
           ) : (
             <div className="p-2.5 rounded-xl bg-[#FEF3C7] text-[12px] flex flex-col gap-1">
@@ -923,11 +951,34 @@ const StepFlowcard: React.FC<{
                 </span>
                 <span className="text-[10px] text-[#64748B] font-normal">{step.step_analysis.updated_at_label}</span>
               </div>
-              <div className="text-[#0F172A] whitespace-pre-wrap">
+              <div
+                className={`text-[#0F172A] whitespace-pre-wrap ${
+                  step.step_analysis.status !== 'loading' &&
+                  step.step_analysis.analysis_vi.length > 400 &&
+                  !expandAnalysis
+                    ? 'relative max-h-[160px] overflow-hidden'
+                    : ''
+                }`}
+              >
                 {step.step_analysis.status === 'loading'
                   ? 'Đang phân tích ngữ cảnh bước bằng tác nhân nhẹ (chỉ đọc)...'
                   : step.step_analysis.analysis_vi}
+                {step.step_analysis.status !== 'loading' &&
+                  step.step_analysis.analysis_vi.length > 400 &&
+                  !expandAnalysis && (
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#EFF6FF] to-transparent" />
+                  )}
               </div>
+              {step.step_analysis.status !== 'loading' &&
+                step.step_analysis.analysis_vi.length > 400 && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandAnalysis((v) => !v)}
+                    className="mt-1 text-[11px] font-bold text-[#2563EB]"
+                  >
+                    {expandAnalysis ? 'Thu gọn phân tích ▴' : 'Xem đầy đủ phân tích ▾'}
+                  </button>
+                )}
             </div>
           )}
 
@@ -1492,6 +1543,7 @@ const TurnReportSheet: React.FC<{
   const store = useBridgeStore();
   const [showVi, setShowVi] = useState(true);
   const [showTech, setShowTech] = useState(false);
+  const [reportCollapsed, setReportCollapsed] = useState(false);
 
   const liveStep = store.state.workflows.original_steps.find((s) => s.task_id === step.task_id) ?? step;
   const turn = liveStep.turns.find((t) => t.turn_id === initialTurn.turn_id) ?? initialTurn;
@@ -1499,7 +1551,9 @@ const TurnReportSheet: React.FC<{
   const rawReport = full?.report || turn.report_text;
   const viReport = full?.translatedVi || turn.translated_report_vi || '';
   const promptText = full?.prompt || turn.prompt_text || '';
+  const displayReport = showVi && viReport ? viReport : rawReport;
   const isTruncated = (Boolean(turn.report_truncated) || rawReport.includes('[… Đã rút gọn')) && !full;
+  const isLongReport = isTruncated || Boolean(full) || displayReport.length > 900;
   const analyzing = turn.turn_analysis?.status === 'loading' || store.isActionBusy(`an_turn_${turn.turn_id}`);
 
   return (
@@ -1565,20 +1619,39 @@ const TurnReportSheet: React.FC<{
           )}
         </div>
         {turn.has_report ? (
-          <MarkdownView content={showVi && viReport ? viReport : rawReport} onCopy={(t) => store.copyText(t)} />
+          <div className={reportCollapsed ? 'relative max-h-[200px] overflow-hidden' : ''}>
+            <MarkdownView content={displayReport} onCopy={(t) => store.copyText(t)} />
+            {reportCollapsed && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-white via-white/85 to-transparent" />
+            )}
+          </div>
         ) : (
           <div className="text-[12.5px] text-[#D97706] bg-[#FEF3C7] p-2.5 rounded-xl">
             {turn.missing_report_note || 'Không có báo cáo riêng cho lượt lịch sử này.'}
           </div>
         )}
-        {isTruncated && (
+        {(isTruncated || reportCollapsed) && turn.has_report && (
           <BusyButton
-            title="Xem đầy đủ báo cáo lượt này"
+            title={isTruncated ? 'Xem đầy đủ báo cáo lượt này ▾' : 'Mở rộng báo cáo lượt này ▾'}
             variant="outline"
             isBusy={Boolean(store.loadingTurnIds[turn.turn_id])}
             fullWidth
-            onClick={() => store.fetchFullTurnReport(turn.task_id, turn.turn_id)}
+            onClick={() => {
+              setReportCollapsed(false);
+              if (isTruncated) {
+                store.fetchFullTurnReport(turn.task_id, turn.turn_id);
+              }
+            }}
           />
+        )}
+        {!isTruncated && !reportCollapsed && isLongReport && turn.has_report && (
+          <button
+            type="button"
+            onClick={() => setReportCollapsed(true)}
+            className="self-start px-3 py-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] text-[11.5px] font-bold"
+          >
+            Thu gọn báo cáo ▴
+          </button>
         )}
       </BridgeCard>
 

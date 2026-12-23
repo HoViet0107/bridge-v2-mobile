@@ -596,6 +596,7 @@ export interface MobileSyncStateDto {
   domain_revisions: Record<string, number>;
   v31_mode_suggestion: string;
   v31_survey_target: string;
+  group_history_has_more?: boolean;
 }
 
 export const EMPTY_STATE: MobileSyncStateDto = {
@@ -689,9 +690,10 @@ export const EMPTY_STATE: MobileSyncStateDto = {
     agy_cli_status: 'Chưa kết nối',
     agy_cli_version: '',
   },
-  domain_revisions: { workflow: 1, chat: 1, grants: 1, artifacts: 1, commit: 1, quality: 1 },
+  domain_revisions: {},
   v31_mode_suggestion: '',
   v31_survey_target: 'auto',
+  group_history_has_more: false,
 };
 
 export function normalizeState(raw: Partial<MobileSyncStateDto> | null | undefined): MobileSyncStateDto {
@@ -741,9 +743,10 @@ export function normalizeState(raw: Partial<MobileSyncStateDto> | null | undefin
     artifacts: Array.isArray(raw.artifacts) ? raw.artifacts : [],
     settings: raw.settings ? { ...EMPTY_STATE.settings, ...raw.settings } : EMPTY_STATE.settings,
     domain_revisions: raw.domain_revisions && typeof raw.domain_revisions === 'object'
-      ? { ...EMPTY_STATE.domain_revisions, ...raw.domain_revisions }
-      : EMPTY_STATE.domain_revisions,
+      ? { ...raw.domain_revisions }
+      : {},
     v31_mode_suggestion: typeof raw.v31_mode_suggestion === 'string' ? raw.v31_mode_suggestion : '',
     v31_survey_target: typeof raw.v31_survey_target === 'string' ? raw.v31_survey_target : 'auto',
+    group_history_has_more: Boolean(raw.group_history_has_more),
   };
 }

@@ -221,4 +221,19 @@ describe('Notification classification, silent progress & PC reconciliation', () 
     expect(rec.changed).toBe(true);
     expect(rec.items[0].resolution).toBe('resolvedOnPC');
   });
+
+  it('never injects synthetic domain_revisions=1 that could reject unbumped PC updates', () => {
+    expect(EMPTY_STATE.domain_revisions).toEqual({});
+    expect(EMPTY_STATE.group_history_has_more).toBe(false);
+
+    const norm = normalizeState({
+      seq_id: 5,
+      server_boot_id: 'boot_1',
+      domain_revisions: { chat: 2, workflow: 1 },
+      group_history_has_more: true,
+    });
+    expect(norm.domain_revisions).toEqual({ chat: 2, workflow: 1 });
+    expect(norm.domain_revisions.quality).toBeUndefined();
+    expect(norm.group_history_has_more).toBe(true);
+  });
 });

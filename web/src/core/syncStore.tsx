@@ -341,6 +341,8 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const reconnectAttemptRef = useRef<number>(0);
   const lastDiscoveryPollRef = useRef<number>(0);
   const catchUpInFlightRef = useRef<boolean>(false);
+  const lastSyncActivityAtRef = useRef<number>(0);
+  const lastCommandAtRef = useRef<number>(0);
   const toastTimerRef = useRef<number | null>(null);
   const retryActionIdsRef = useRef<Record<string, string>>({});
   const blobCacheRef = useRef<Map<string, { blob: Blob; url: string }>>(new Map());
@@ -517,9 +519,12 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
       }
 
       const targetSeq = Math.max(seqId, incoming.seq_id || 0);
-      if (!bootChanged) {
-        if (targetSeq < lastSeqRef.current && !forceAccept) return false;
-        if (!forceAccept) {
+      if (!bootChanged && !forceAccept) {
+        if (targetSeq < lastSeqRef.current) return false;
+        // Authoritative PC `seq_id` is strictly monotonic within a `server_boot_id`.
+        // Only apply `domain_revisions` as a tie-breaker when `targetSeq === lastSeqRef.current`,
+        // so stale cached/local revisions can never permanently drop newer async PC replies.
+        if (targetSeq === lastSeqRef.current) {
           const curRevs = stateRef.current.domain_revisions || {};
           for (const [dom, curRev] of Object.entries(curRevs)) {
             const incRev = incoming.domain_revisions?.[dom];
@@ -530,6 +535,7 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
         }
       }
 
+      lastSyncActivityAtRef.current = Date.now();
       stateRef.current = incoming;
       lastSeqRef.current = Math.max(lastSeqRef.current, targetSeq);
       setState(incoming);
@@ -656,8 +662,11 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
         const accepted = applyIncomingState(env.state, env.seq_id, incomingBoot, force);
         if (accepted && badgeRef.current.kind !== 'connected') {
           setConnectionBadge({ kind: 'connected', latencyMs: 12 });
+        } else if (!accepted && !force && endpointRef.current) {
+          void fetchDeltaCatchUp(true);
         }
       } else if (env.up_to_date) {
+        lastSyncActivityAtRef.current = Date.now();
         if (incomingBoot && bootIdRef.current !== incomingBoot) {
           bootIdRef.current = incomingBoot;
           setServerBootId(incomingBoot);
@@ -715,8 +724,12 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
         const shouldForce = forceFull || Boolean(env.full_resync) || bootChanged || (env.seq_id < lastSeqRef.current && Boolean(env.state));
 
         if (env.state) {
-          applyIncomingState(env.state, env.seq_id, incomingBoot, shouldForce);
+          const accepted = applyIncomingState(env.state, env.seq_id, incomingBoot, shouldForce);
+          if (!accepted && !shouldForce && endpointRef.current) {
+            return fetchDeltaCatchUp(true, isDiscoveryRetry);
+          }
         } else if (env.up_to_date) {
+          lastSyncActivityAtRef.current = Date.now();
           if (env.seq_id >= lastSeqRef.current) {
             lastSeqRef.current = env.seq_id;
             setLastSeqId(env.seq_id);
@@ -786,11 +799,13 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
       try {
         const data = JSON.parse(String(ev.data)) as SyncEnvelopeDto & { type?: string };
         if (data.type === 'pong') {
+          lastSyncActivityAtRef.current = Date.now();
           const ms = lastPingSentAt > 0 ? Math.max(1, Math.round(performance.now() - lastPingSentAt)) : 12;
           setConnectionBadge({ kind: 'connected', latencyMs: ms });
           return;
         }
         if (data.type === 'sync') {
+          lastSyncActivityAtRef.current = Date.now();
           reconnectAttemptRef.current = 0;
           handleEnvelope(data);
         }
@@ -942,6 +957,10 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
         endpointRef.current = cfg;
         setEndpoint(cfg);
         saveStoredEndpoint(cfg);
+        stateRef.current = EMPTY_STATE;
+        setState(EMPTY_STATE);
+        setExpandedMessages({});
+        setExpandedTurnReports({});
         lastSeqRef.current = 0;
         setLastSeqId(0);
         bootIdRef.current = cfg.serverBootId ?? '';
@@ -1128,6 +1147,10 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
         endpointRef.current = cfg;
         setEndpoint(cfg);
         saveStoredEndpoint(cfg);
+        stateRef.current = EMPTY_STATE;
+        setState(EMPTY_STATE);
+        setExpandedMessages({});
+        setExpandedTurnReports({});
         lastSeqRef.current = 0;
         setLastSeqId(0);
         bootIdRef.current = cfg.serverBootId ?? '';
@@ -1261,6 +1284,9 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
         }
 
         if (decoded.ok) {
+          if (!isReadOnly) {
+            lastCommandAtRef.current = Date.now();
+          }
           if (!decoded.state && !isReadOnly) {
             void fetchDeltaCatchUp(false);
           }
@@ -1520,11 +1546,58 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
         startWebSocket();
       }
     };
+    const watchdogTimer = window.setInterval(() => {
+      if (!mountedRef.current || !endpointRef.current) return;
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      const s = stateRef.current;
+      const wsOpen = wsRef.current?.readyState === WebSocket.OPEN;
+      const wsClosed = !wsRef.current || wsRef.current.readyState === WebSocket.CLOSED;
+      const recentCmd = now - lastCommandAtRef.current < 8000;
+      const slotsBusy = s.slots.some(
+        (sl) =>
+          sl.is_busy ||
+          sl.is_cancelling ||
+          sl.is_connecting ||
+          sl.history_loading ||
+          sl.messages.some((m) => m.streaming || m.is_translating),
+      );
+      const groupBusy = s.group_messages.some((m) => m.streaming || m.is_translating);
+      const wfBusy =
+        Boolean(s.workflows.action_busy) ||
+        s.workflows.control_state === 'running' ||
+        s.workflows.workflow_acceptance?.status === 'running' ||
+        s.workflows.original_steps.some(
+          (st) =>
+            st.step_analysis?.status === 'loading' ||
+            st.turns.some((t) => t.is_translating || t.turn_analysis?.status === 'loading'),
+        );
+      const metaBusy = Boolean(s.quotas.refreshing);
+      const hasActiveAsyncWork = recentCmd || slotsBusy || groupBusy || wfBusy || metaBusy || !wsOpen;
+
+      if (hasActiveAsyncWork) {
+        if (now - lastSyncActivityAtRef.current >= 1700) {
+          void fetchDeltaCatchUp(false);
+        }
+        if (wsClosed && !wsReconnectTimerRef.current) {
+          startWebSocket();
+        }
+      } else if (now - lastSyncActivityAtRef.current >= 32000) {
+        // Guard against half-open / silently dropped Cloudflare Quick Tunnel sockets
+        void fetchDeltaCatchUp(false);
+        startWebSocket();
+      }
+    }, 1800);
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('focus', onVis);
+    window.addEventListener('pageshow', onVis);
     window.addEventListener('online', onOnline);
     return () => {
       mountedRef.current = false;
+      window.clearInterval(watchdogTimer);
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', onVis);
+      window.removeEventListener('pageshow', onVis);
       window.removeEventListener('online', onOnline);
       stopWebSocket();
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);

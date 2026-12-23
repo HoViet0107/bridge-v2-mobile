@@ -460,17 +460,26 @@ const InteractionThreadView: React.FC<{
           }}
           className="h-full overflow-y-auto scroll-ios p-3 flex flex-col gap-3"
         >
-          {!isGroup && currentSlot && currentSlot.history_has_more && (
+          {(isGroup
+            ? Boolean(store.state.group_history_has_more) ||
+              store.state.slots.some((s) => s.history_has_more)
+            : Boolean(currentSlot?.history_has_more)) && (
             <button
               type="button"
               onClick={() =>
-                void store.dispatchCommand(`older_${currentSlot.slot_id}`, 'load_older_history', {
-                  slot_id: currentSlot.slot_id,
-                })
+                void store.dispatchCommand(
+                  `older_${isGroup ? 'group' : currentSlot!.slot_id}`,
+                  'load_older_history',
+                  {
+                    slot_id: isGroup ? 'group' : currentSlot!.slot_id,
+                  },
+                )
               }
               className="self-center px-3 py-1.5 rounded-full bg-white border border-[#E2E8F0] text-[12px] font-semibold text-[#475569]"
             >
-              {store.isActionBusy(`older_${currentSlot.slot_id}`) ? 'Đang tải...' : '↑ Tải thêm tin nhắn cũ'}
+              {store.isActionBusy(`older_${isGroup ? 'group' : currentSlot!.slot_id}`)
+                ? 'Đang tải...'
+                : '↑ Tải thêm tin nhắn cũ'}
             </button>
           )}
 
@@ -485,11 +494,12 @@ const InteractionThreadView: React.FC<{
               }
             />
           ) : (
-            messages.map((m) => (
+            messages.map((m, idx) => (
               <MessageBubble
                 key={m.message_uid || String(m.id)}
                 msg={m}
                 isGroup={isGroup}
+                isOlder={idx < messages.length - 4}
                 onOpenPlan={(plan, msg) => setActivePlan({ plan, msg })}
               />
             ))
@@ -785,16 +795,62 @@ const InteractionThreadView: React.FC<{
 const MessageBubble: React.FC<{
   msg: MobileChatMessageDto;
   isGroup: boolean;
+  isOlder: boolean;
   onOpenPlan: (plan: MobilePlanCardDto, msg: MobileChatMessageDto) => void;
-}> = ({ msg, isGroup, onOpenPlan }) => {
+}> = ({ msg, isGroup, isOlder, onOpenPlan }) => {
   const store = useBridgeStore();
   const [showVi, setShowVi] = useState(false);
+  const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
+
+  const fullEntry = store.expandedMessages[msg.message_uid];
+  const isServerTruncated = Boolean(msg.body_truncated) && !fullEntry;
+  const loadingFull = Boolean(store.loadingMessageUids[msg.message_uid]);
+  const sizeBadge = msg.full_body_bytes
+    ? `${Math.max(1, Math.round(msg.full_body_bytes / 1024))} KB`
+    : 'đầy đủ';
 
   if (msg.sender_kind.toLowerCase() === 'you') {
+    const fullYouText = fullEntry?.body || msg.body;
+    const isLongYou =
+      Boolean(msg.body_truncated) ||
+      Boolean(fullEntry) ||
+      fullYouText.length > 550 ||
+      fullYouText.split('\n').length > 12;
+    const defaultYouExpanded = !(isServerTruncated || (isOlder && isLongYou));
+    const youExpanded =
+      isServerTruncated ? false : userExpanded !== null ? userExpanded : defaultYouExpanded;
+
     return (
       <div className="flex flex-col items-end gap-1 pl-10">
-        <div className="bg-[#2563EB] text-white rounded-[16px] px-3.5 py-2.5 text-[14px] whitespace-pre-wrap break-words leading-snug">
-          {msg.body}
+        <div className="bg-[#2563EB] text-white rounded-[16px] px-3.5 py-2.5 text-[14px] whitespace-pre-wrap break-words leading-snug max-w-full">
+          <div className={!youExpanded ? 'relative max-h-[180px] overflow-hidden' : ''}>
+            {fullYouText}
+            {!youExpanded && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#2563EB] via-[#2563EB]/80 to-transparent" />
+            )}
+          </div>
+          {isLongYou && (
+            <button
+              type="button"
+              disabled={loadingFull}
+              onClick={() => {
+                if (isServerTruncated) {
+                  setUserExpanded(true);
+                  store.fetchFullMessage(msg.slot_id, msg.message_uid, msg.id);
+                } else {
+                  setUserExpanded(!youExpanded);
+                }
+              }}
+              className="mt-1.5 inline-flex items-center gap-1 text-[11.5px] font-bold text-[#DBEAFE] underline-offset-2 hover:underline"
+            >
+              {loadingFull && <Loader2 className="w-3 h-3 animate-spin" />}
+              {youExpanded
+                ? 'Thu gọn ▴'
+                : isServerTruncated
+                ? `Xem đầy đủ (${sizeBadge}) ▾`
+                : 'Xem đầy đủ ▾'}
+            </button>
+          )}
         </div>
         <div className="text-[10.5px] text-[#64748B]">Bạn · {msg.sent_time_label || ''}</div>
       </div>
@@ -804,11 +860,23 @@ const MessageBubble: React.FC<{
   const isError = msg.sender_kind.toLowerCase() === 'error';
   const idMeta = slotIdentity(msg.slot_id, msg.author);
   const accent = isError ? '#DC2626' : idMeta.fg;
-  const fullEntry = store.expandedMessages[msg.message_uid];
   const rawBody = fullEntry?.body || msg.body;
   const viBody = fullEntry?.translatedVi || msg.translated_vi;
   const display = showVi && viBody ? viBody : rawBody;
-  const isTruncated = Boolean(msg.body_truncated) && !fullEntry;
+  const isLongAgent =
+    Boolean(msg.body_truncated) ||
+    Boolean(fullEntry) ||
+    display.length > 900 ||
+    display.split('\n').length > 18;
+  const defaultAgentExpanded =
+    msg.streaming || !(isServerTruncated || (isOlder && isLongAgent));
+  const agentExpanded = msg.streaming
+    ? true
+    : isServerTruncated
+    ? false
+    : userExpanded !== null
+    ? userExpanded
+    : defaultAgentExpanded;
 
   return (
     <div
@@ -856,17 +924,45 @@ const MessageBubble: React.FC<{
           </button>
         )}
 
-        <MarkdownView content={display} onCopy={(t) => store.copyText(t)} />
+        <div className={!agentExpanded ? 'relative max-h-[240px] overflow-hidden' : ''}>
+          <MarkdownView content={display} onCopy={(t) => store.copyText(t)} />
+          {!agentExpanded && (
+            <div
+              className={`pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t ${
+                isError
+                  ? 'from-[#FEF2F2] via-[#FEF2F2]/85 to-transparent'
+                  : 'from-white via-white/85 to-transparent'
+              }`}
+            />
+          )}
+        </div>
 
-        {isTruncated && (
+        {!agentExpanded && (isServerTruncated || isLongAgent) && (
           <button
             type="button"
-            disabled={Boolean(store.loadingMessageUids[msg.message_uid])}
-            onClick={() => store.fetchFullMessage(msg.slot_id, msg.message_uid, msg.id)}
+            disabled={loadingFull}
+            onClick={() => {
+              setUserExpanded(true);
+              if (isServerTruncated) {
+                store.fetchFullMessage(msg.slot_id, msg.message_uid, msg.id);
+              }
+            }}
             className="w-full py-2 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB] text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5"
           >
-            {store.loadingMessageUids[msg.message_uid] && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            Xem đầy đủ nội dung ({msg.full_body_bytes ? `${Math.round(msg.full_body_bytes / 1024)} KB` : 'đầy đủ'})
+            {loadingFull && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            {isServerTruncated
+              ? `Xem đầy đủ nội dung (${sizeBadge}) ▾`
+              : 'Xem đầy đủ nội dung ▾'}
+          </button>
+        )}
+
+        {agentExpanded && isLongAgent && !msg.streaming && (
+          <button
+            type="button"
+            onClick={() => setUserExpanded(false)}
+            className="self-start px-3 py-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] text-[11.5px] font-bold"
+          >
+            Thu gọn nội dung ▴
           </button>
         )}
 
@@ -915,6 +1011,9 @@ const MessageBubble: React.FC<{
                 setShowVi(true);
                 void store.dispatchCommand(`tr_${msg.message_uid}`, 'translate_text', {
                   source_key: msg.translation_key,
+                  message_uid: msg.message_uid,
+                  slot_id: msg.slot_id,
+                  message_id: msg.id,
                   text: rawBody,
                 });
               }
