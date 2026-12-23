@@ -280,10 +280,30 @@ export function parsePairingInput(raw: string): PairingQRPayload | null {
     }
   }
 
-  // 2. `bridgemobile://pair?...` URI
+  // 2. Web URL wrapper (`?pair=...` / `#pair=...`) or pasted chat text containing `bridgemobile://pair?...`
+  let candidate = trimmed;
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const wrap = new URL(trimmed);
+      const qPair = wrap.searchParams.get('pair');
+      if (qPair) {
+        candidate = qPair;
+      } else if (wrap.hash.startsWith('#pair=')) {
+        candidate = decodeURIComponent(wrap.hash.slice('#pair='.length));
+      }
+    } catch {
+      // keep original candidate
+    }
+  }
+  const embeddedMatch = candidate.match(/bridgemobile:\/\/pair\?[^\s"'<>]+/i);
+  if (embeddedMatch) {
+    candidate = embeddedMatch[0];
+  }
+
+  // 3. `bridgemobile://pair?...` URI
   try {
-    if (/^bridgemobile:\/\/pair/i.test(trimmed)) {
-      const normalized = trimmed.replace(/^bridgemobile:\/\/pair/i, 'https://bridge.local/pair');
+    if (/^bridgemobile:\/\/pair/i.test(candidate)) {
+      const normalized = candidate.replace(/^bridgemobile:\/\/pair/i, 'https://bridge.local/pair');
       const u = new URL(normalized);
       const getParam = (keys: string[]): string => {
         for (const k of keys) {
@@ -314,4 +334,105 @@ export function parsePairingInput(raw: string): PairingQRPayload | null {
   }
 
   return null;
+}
+
+export const WEB_PASSWORD_PBKDF2_ITERS = 60_000;
+
+export interface DerivedWebPasswordKeys {
+  pcId: string;
+  passTopic: string;
+  passBtunKey: string;
+  passAuthProof: string;
+}
+
+export function normalizeWebPcId(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '')
+    .slice(0, 32);
+}
+
+/**
+ * Standard RFC 2898 PBKDF2-HMAC-SHA256 returning a single 32-byte block (`dkLen = 32`).
+ * Prefers WebCrypto `subtle.deriveBits` for hardware speed (< 5ms on iPhone),
+ * with a pure-TS fallback matching `src/mobile_sync/tunnel.rs:pbkdf2_hmac_sha256_32`.
+ */
+export async function pbkdf2HmacSha256_32(
+  password: string,
+  salt: string,
+  iterations = WEB_PASSWORD_PBKDF2_ITERS,
+): Promise<Uint8Array> {
+  const iters = Math.max(1, Math.floor(iterations));
+  const pwdBytes = utf8Enc.encode(password);
+  const saltBytes = utf8Enc.encode(salt);
+
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle && typeof subtle.importKey === 'function' && typeof subtle.deriveBits === 'function') {
+    try {
+      const keyMat = await subtle.importKey(
+        'raw',
+        pwdBytes.slice().buffer as ArrayBuffer,
+        'PBKDF2',
+        false,
+        ['deriveBits'],
+      );
+      const bits = await subtle.deriveBits(
+        {
+          name: 'PBKDF2',
+          hash: 'SHA-256',
+          salt: saltBytes.slice().buffer as ArrayBuffer,
+          iterations: iters,
+        },
+        keyMat,
+        256,
+      );
+      return new Uint8Array(bits);
+    } catch {
+      // fall through to pure-TS implementation
+    }
+  }
+
+  const saltBlock = new Uint8Array(saltBytes.length + 4);
+  saltBlock.set(saltBytes, 0);
+  saltBlock[saltBytes.length] = 0;
+  saltBlock[saltBytes.length + 1] = 0;
+  saltBlock[saltBytes.length + 2] = 0;
+  saltBlock[saltBytes.length + 3] = 1;
+  let u = hmacSha256Raw(pwdBytes, saltBlock);
+  const t = new Uint8Array(u);
+  for (let i = 1; i < iters; i++) {
+    u = hmacSha256Raw(pwdBytes, u);
+    for (let j = 0; j < 32; j++) {
+      t[j] ^= u[j];
+    }
+  }
+  return t;
+}
+
+/**
+ * Bit-for-bit identical to `src/mobile_sync/tunnel.rs:derive_web_password_keys`.
+ */
+export async function deriveWebPasswordKeys(
+  rawPcId: string,
+  password: string,
+): Promise<DerivedWebPasswordKeys> {
+  const pcId = normalizeWebPcId(rawPcId);
+  if (pcId.length < 3) {
+    throw new Error('Mã định danh PC phải có từ 3 đến 32 ký tự (chữ không dấu, số, -, _, .).');
+  }
+  if ([...password].length < 8) {
+    throw new Error('Mật khẩu cố định phải có ít nhất 8 ký tự.');
+  }
+  const salt = `bridge-v2-pass-v1|${pcId}`;
+  const master = await pbkdf2HmacSha256_32(password, salt, WEB_PASSWORD_PBKDF2_ITERS);
+  const topicMac = bytesToHex(hmacSha256Raw(master, utf8Enc.encode('discovery-topic')));
+  const btunMac = bytesToHex(hmacSha256Raw(master, utf8Enc.encode('btun1-envelope-key')));
+  const proofMac = bytesToHex(hmacSha256Raw(master, utf8Enc.encode('pair-login-proof')));
+  return {
+    pcId,
+    passTopic: `bv2p_${topicMac.slice(0, 24)}`,
+    passBtunKey: btunMac.slice(0, 48),
+    passAuthProof: proofMac,
+  };
 }

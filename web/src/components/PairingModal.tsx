@@ -1,13 +1,38 @@
 import React, { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
-import { Camera, CheckCircle2, ClipboardPaste, ImageUp, Keyboard, QrCode, ShieldCheck } from 'lucide-react';
+import {
+  Camera,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ClipboardPaste,
+  Eye,
+  EyeOff,
+  ImageUp,
+  KeyRound,
+  Keyboard,
+  QrCode,
+  ShieldCheck,
+} from 'lucide-react';
 import { parsePairingInput } from '../core/btun1';
 import { useBridgeStore } from '../core/syncStore';
 import { BottomSheet, BridgeCard, BusyButton } from './UiAtoms';
 
 export const PairingModal: React.FC = () => {
   const store = useBridgeStore();
-  const [mode, setMode] = useState<'qr' | 'paste' | 'manual'>('qr');
+  const [mode, setMode] = useState<'password' | 'qr' | 'paste' | 'manual'>('password');
+  const [pcId, setPcId] = useState<string>(() => {
+    try {
+      return localStorage.getItem('bridge_v2_last_pc_id') ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [advNtfyServer, setAdvNtfyServer] = useState('https://ntfy.sh');
+  const [advDirectHost, setAdvDirectHost] = useState('');
   const [pasteText, setPasteText] = useState('');
   const [host, setHost] = useState('');
   const [port, setPort] = useState('47821');
@@ -142,6 +167,20 @@ export const PairingModal: React.FC = () => {
     await store.pairWithPC(parsed);
   };
 
+  const submitPasswordLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setScanMsg('');
+    const ok = await store.loginWithPassword({
+      pcId,
+      password,
+      directHost: advDirectHost.trim() || undefined,
+      ntfyServer: advNtfyServer.trim() || undefined,
+    });
+    if (ok) {
+      setPassword('');
+    }
+  };
+
   const submitManual = async (e: React.FormEvent) => {
     e.preventDefault();
     const isCf = host.toLowerCase().includes('trycloudflare.com') || host.toLowerCase().startsWith('https://');
@@ -159,15 +198,16 @@ export const PairingModal: React.FC = () => {
   return (
     <BottomSheet
       open={store.showPairingSheet}
-      title="Ghép đôi với Bridge V2 PC"
-      subtitle="Chỉ cần ghép đôi 1 lần — tự dò lại link Cloudflare Tunnel khi PC khởi động lại"
+      title="Kết nối với Bridge V2 PC"
+      subtitle="Nhập Mã PC + Mật khẩu cố định (hỗ trợ lưu FaceID / iCloud Keychain)"
       onClose={() => {
         stopCamera();
         store.setShowPairingSheet(false);
       }}
     >
-      <div className="grid grid-cols-3 gap-1.5 bg-[#E2E8F0]/70 p-1 rounded-xl">
+      <div className="grid grid-cols-4 gap-1 bg-[#E2E8F0]/70 p-1 rounded-xl">
         {[
+          { id: 'password', label: 'Mật khẩu', icon: <KeyRound className="w-3.5 h-3.5" /> },
           { id: 'qr', label: 'Quét QR', icon: <QrCode className="w-3.5 h-3.5" /> },
           { id: 'paste', label: 'Dán mã', icon: <ClipboardPaste className="w-3.5 h-3.5" /> },
           { id: 'manual', label: 'Thủ công', icon: <Keyboard className="w-3.5 h-3.5" /> },
@@ -178,17 +218,107 @@ export const PairingModal: React.FC = () => {
             onClick={() => {
               stopCamera();
               setScanMsg('');
-              setMode(item.id as 'qr' | 'paste' | 'manual');
+              setMode(item.id as 'password' | 'qr' | 'paste' | 'manual');
             }}
-            className={`inline-flex items-center justify-center gap-1 py-2 rounded-lg text-[12px] font-bold ${
+            className={`inline-flex items-center justify-center gap-1 py-2 px-1 rounded-lg text-[11.5px] font-bold ${
               mode === item.id ? 'bg-white text-[#2563EB] shadow-sm' : 'text-[#475569]'
             }`}
           >
             {item.icon}
-            {item.label}
+            <span className="truncate">{item.label}</span>
           </button>
         ))}
       </div>
+
+      {mode === 'password' && (
+        <form onSubmit={submitPasswordLogin} autoComplete="on">
+          <BridgeCard>
+            <div className="text-[12.5px] text-[#475569] leading-snug">
+              Xem <b>Mã định danh PC</b> và đặt mật khẩu tại <b>Bridge PC → Cài đặt → 2. Kết nối</b>. Không cần quét QR, tự tìm link Cloudflare mới nhất.
+            </div>
+            <label className="flex flex-col gap-1">
+              <span className="text-[12px] font-semibold text-[#475569]">Mã định danh PC</span>
+              <input
+                type="text"
+                name="username"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                value={pcId}
+                onChange={(e) => setPcId(e.target.value)}
+                placeholder="vd: msi-4f8a"
+                className="rounded-xl border border-[#CBD5E1] bg-white px-3 py-2.5 text-[14px] font-mono focus:outline-none focus:border-[#2563EB]"
+                required
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[12px] font-semibold text-[#475569]">Mật khẩu cố định</span>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  name="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Ít nhất 8 ký tự..."
+                  className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 pr-10 py-2.5 text-[14px] focus:outline-none focus:border-[#2563EB]"
+                  required
+                />
+                <button
+                  type="button"
+                  aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] p-1"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </label>
+
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#475569] self-start"
+            >
+              {showAdvanced ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              Tùy chọn nâng cao
+            </button>
+            {showAdvanced && (
+              <div className="flex flex-col gap-2 pt-1 border-t border-[#E2E8F0]">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11.5px] font-semibold text-[#64748B]">Máy chủ ntfy</span>
+                  <input
+                    value={advNtfyServer}
+                    onChange={(e) => setAdvNtfyServer(e.target.value)}
+                    placeholder="https://ntfy.sh"
+                    className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-2 text-[12.5px] font-mono"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11.5px] font-semibold text-[#64748B]">Địa chỉ PC trực tiếp (tùy chọn)</span>
+                  <input
+                    value={advDirectHost}
+                    onChange={(e) => setAdvDirectHost(e.target.value)}
+                    placeholder="Để trống để tự tìm qua Cloudflare"
+                    className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-2 text-[12.5px] font-mono"
+                  />
+                </label>
+              </div>
+            )}
+
+            <BusyButton
+              type="submit"
+              title="Đăng nhập ngay"
+              icon={<KeyRound className="w-4 h-4" />}
+              variant="primary"
+              isBusy={store.isActionBusy('pair_pc')}
+              disabled={!pcId.trim() || password.length < 8}
+              fullWidth
+            />
+          </BridgeCard>
+        </form>
+      )}
 
       {mode === 'qr' && (
         <BridgeCard>

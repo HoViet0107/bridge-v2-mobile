@@ -7,6 +7,7 @@ import {
   parsePairingInput,
   sha256Bytes,
   bytesToHex,
+  deriveWebPasswordKeys,
 } from '../core/btun1';
 import {
   classifyNotification,
@@ -86,6 +87,23 @@ describe('BTUN1 crypto & pairing URI parser', () => {
     expect(json?.tunnelKey).toBe('tk_1234567890abcdef');
 
     expect(parsePairingInput('not a pairing code')).toBeNull();
+  });
+
+  it('derives deterministic PBKDF2-HMAC-SHA256 web login keys and handles wrapped URLs', async () => {
+    const derived = await deriveWebPasswordKeys('MSI-Test', 'MatKhau@12345');
+    expect(derived.pcId).toBe('msi-test');
+    expect(derived.passTopic).toBe('bv2p_34dc1893db51a8b1686d27e6');
+    expect(derived.passBtunKey).toBe('b37c0a4a6b109e67f89b7efa45d8f8d68e9198ffeee16330');
+    expect(derived.passAuthProof).toBe('8cae67a5c9e5dbb1269531f36de01ec5c2206c91a035f8ec3ac84543f1d54c05');
+
+    const wrapped = parsePairingInput(
+      'https://hoviet0107.github.io/bridge-v2-mobile/#pair=' +
+        encodeURIComponent(
+          'bridgemobile://pair?m=cf&host=warm-cloud.trycloudflare.com&port=443&nonce=n1&pin=123456&pc=PC&tk=tk_abcdef1234567890',
+        ),
+    );
+    expect(wrapped?.host).toBe('warm-cloud.trycloudflare.com');
+    expect(wrapped?.pin).toBe('123456');
   });
 });
 

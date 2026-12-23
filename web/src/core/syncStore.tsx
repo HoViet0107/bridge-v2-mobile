@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { decryptDiscoveryRecord, parsePairingInput } from './btun1';
+import { decryptDiscoveryRecord, deriveWebPasswordKeys, parsePairingInput } from './btun1';
 import {
   DEFAULT_NOTIF_PREFS,
   ingestSyncEvents,
@@ -241,6 +241,12 @@ export interface BridgeStoreContextValue {
   fetchFullTurnReport: (taskId: string, turnId: string) => void;
   // Actions
   pairWithPC: (params: PairParams) => Promise<boolean>;
+  loginWithPassword: (params: {
+    pcId: string;
+    password: string;
+    directHost?: string;
+    ntfyServer?: string;
+  }) => Promise<boolean>;
   revokeAndUnpair: () => Promise<void>;
   unpairLocal: () => void;
   forceFullRefresh: () => Promise<void>;
@@ -978,6 +984,189 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
     [applyIncomingState, fetchDeltaCatchUp, showToast, startWebSocket],
   );
 
+  const loginWithPassword = useCallback(
+    async (params: {
+      pcId: string;
+      password: string;
+      directHost?: string;
+      ntfyServer?: string;
+    }): Promise<boolean> => {
+      const busyKey = 'pair_pc';
+      setBusyKeys((prev) => new Set(prev).add(busyKey));
+      try {
+        const derived = await deriveWebPasswordKeys(params.pcId, params.password);
+        const ntfySrv = (params.ntfyServer || 'https://ntfy.sh').replace(/\/+$/, '').trim();
+        let host = (params.directHost || '').trim();
+        let scheme: 'https' | 'http' = 'https';
+        let port = 443;
+        let mode: 'cloudflare' | 'tailscale' = 'cloudflare';
+
+        if (host) {
+          if (/^https:\/\//i.test(host)) {
+            scheme = 'https';
+            host = host.replace(/^https:\/\//i, '').split('/')[0].trim();
+            port = 443;
+            mode = 'cloudflare';
+          } else if (/^http:\/\//i.test(host)) {
+            scheme = 'http';
+            const stripped = host.replace(/^http:\/\//i, '').split('/')[0].trim();
+            const [h, p] = stripped.split(':');
+            host = h;
+            port = Number(p) || 47821;
+            mode = 'tailscale';
+          } else if (host.includes(':')) {
+            const [h, p] = host.split(':');
+            host = h;
+            port = Number(p) || 47821;
+            scheme = 'http';
+            mode = 'tailscale';
+          } else if (!host.toLowerCase().endsWith('.trycloudflare.com')) {
+            scheme = 'http';
+            port = 47821;
+            mode = 'tailscale';
+          }
+        } else {
+          // Auto-discover latest Cloudflare Quick Tunnel URL via password-derived BTUN1 topic
+          const discController = new AbortController();
+          const discTimer = window.setTimeout(() => discController.abort(), 9000);
+          const discRes = await fetch(
+            `${ntfySrv}/${encodeURIComponent(derived.passTopic)}/json?poll=1&since=48h`,
+            { signal: discController.signal, cache: 'no-store' },
+          );
+          window.clearTimeout(discTimer);
+          if (!discRes.ok) {
+            showToast(`Không dò được tín hiệu từ ntfy (HTTP ${discRes.status}). Hãy thử lại.`, 'red');
+            return false;
+          }
+          const rawText = await discRes.text();
+          let newest: ReturnType<typeof decryptDiscoveryRecord> = null;
+          for (const line of rawText.split(/\r?\n/)) {
+            if (!line.trim()) continue;
+            try {
+              const obj = JSON.parse(line) as { message?: string };
+              if (typeof obj.message === 'string' && obj.message.startsWith('BTUN1.')) {
+                const rec = decryptDiscoveryRecord(derived.passBtunKey, obj.message);
+                if (rec && (!newest || rec.ts >= newest.ts)) {
+                  newest = rec;
+                }
+              }
+            } catch {
+              // ignore malformed lines
+            }
+          }
+          if (!newest) {
+            showToast(
+              'Không tìm thấy tín hiệu từ PC — kiểm tra đúng Mã PC + Mật khẩu và đảm bảo Bridge PC đang bật Kết nối.',
+              'amber',
+            );
+            return false;
+          }
+          host = newest.host;
+          scheme = newest.scheme === 'http' ? 'http' : 'https';
+          port = newest.port > 0 ? newest.port : 443;
+          mode = 'cloudflare';
+        }
+
+        const baseUrl =
+          scheme === 'https' && (port === 443 || port <= 0)
+            ? `https://${host}/api/v1/pair`
+            : `${scheme}://${host}:${port}/api/v1/pair`;
+
+        const t0 = performance.now();
+        const res = await fetch(baseUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Bridge-Tunnel-Key': derived.passBtunKey,
+          },
+          body: JSON.stringify({
+            auth_mode: 'password',
+            pc_id: derived.pcId,
+            auth_proof: derived.passAuthProof,
+            device_name: 'iPhone · Web PWA',
+          }),
+        });
+        const latency = Math.max(1, Math.round(performance.now() - t0));
+        const ct = res.headers.get('content-type') ?? '';
+        if (isGatewayErrorStatus(res.status, ct)) {
+          showToast(`Cloudflare Tunnel đang ngắt tạm thời (HTTP ${res.status}). Kiểm tra Bridge PC đang chạy.`, 'red');
+          return false;
+        }
+        const data = (await res.json()) as Record<string, unknown>;
+        if (!res.ok || !data.ok || typeof data.token !== 'string' || !data.token) {
+          showToast(String(data.message || data.error || `Đăng nhập thất bại (HTTP ${res.status}).`), 'red');
+          return false;
+        }
+
+        try {
+          localStorage.setItem('bridge_v2_last_pc_id', derived.pcId);
+        } catch {
+          // ignore storage quota errors
+        }
+
+        const useCf =
+          mode === 'cloudflare' ||
+          scheme === 'https' ||
+          String(data.public_scheme ?? '').toLowerCase() === 'https' ||
+          host.toLowerCase().endsWith('.trycloudflare.com');
+        const cfg: PairedEndpointConfig = {
+          host,
+          port: useCf ? 443 : Number(data.port) || port,
+          token: data.token,
+          deviceId: String(data.device_id ?? genUuid()),
+          pcName: String(data.pc_name ?? 'Windows PC'),
+          ntfyServer: String(data.ntfy_server ?? ntfySrv),
+          ntfyTopic: String(data.ntfy_topic ?? ''),
+          serverBootId: typeof data.server_boot_id === 'string' ? data.server_boot_id : undefined,
+          mode: useCf ? 'cloudflare' : 'tailscale',
+          scheme: useCf ? 'https' : 'http',
+          tunnelKey: typeof data.tunnel_key === 'string' ? data.tunnel_key : '',
+          discoveryTopic: String(data.discovery_topic ?? ''),
+          discoveryServer: String(data.discovery_server ?? data.ntfy_server ?? ntfySrv),
+        };
+
+        endpointRef.current = cfg;
+        setEndpoint(cfg);
+        saveStoredEndpoint(cfg);
+        lastSeqRef.current = 0;
+        setLastSeqId(0);
+        bootIdRef.current = cfg.serverBootId ?? '';
+        setServerBootId(bootIdRef.current);
+        reconnectAttemptRef.current = 0;
+        setShowPairingSheet(false);
+
+        if (data.state && typeof data.state === 'object') {
+          applyIncomingState(
+            data.state as Partial<MobileSyncStateDto>,
+            Number(data.seq_id) || 0,
+            cfg.serverBootId,
+            true,
+          );
+          setConnectionBadge({ kind: 'connected', latencyMs: latency });
+          showToast(`Đã đăng nhập thành công vào ${cfg.pcName}!`, 'green');
+        } else {
+          showToast(`Đã đăng nhập vào ${cfg.pcName}. Đang đồng bộ...`, 'blue');
+          await fetchDeltaCatchUp(true);
+        }
+        startWebSocket();
+        return true;
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Không kết nối được PC. Kiểm tra Internet & Bridge PC.',
+          'red',
+        );
+        return false;
+      } finally {
+        setBusyKeys((prev) => {
+          const next = new Set(prev);
+          next.delete(busyKey);
+          return next;
+        });
+      }
+    },
+    [applyIncomingState, fetchDeltaCatchUp, showToast, startWebSocket],
+  );
+
   const dispatchCommand = useCallback(
     async (
       busyKey: string,
@@ -1451,6 +1640,7 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
     loadingTurnIds,
     fetchFullTurnReport,
     pairWithPC,
+    loginWithPassword,
     revokeAndUnpair,
     unpairLocal,
     forceFullRefresh,
