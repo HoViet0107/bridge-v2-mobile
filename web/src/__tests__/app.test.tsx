@@ -787,4 +787,151 @@ describe('Bridge V2 Mobile Web PWA 5-tab UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Cài đặt$/i }));
     expect(screen.getByRole('navigation')).toBeInTheDocument();
   });
+
+  it('switches coordinator agent Codex <-> Carbon in Settings/Interaction and shows quota rescue banner', async () => {
+    localStorage.setItem(
+      'bridge_pwa_endpoint_v1',
+      JSON.stringify({
+        mode: 'tailscale',
+        scheme: 'http',
+        host: '127.0.0.1',
+        port: 47821,
+        token: 'tok-test',
+        deviceId: 'dev-test',
+        pcName: 'PC-Test',
+        ntfyServer: 'https://ntfy.sh',
+        ntfyTopic: 'topic-test',
+        serverBootId: 'boot_coord',
+      }),
+    );
+
+    const dispatched: Array<{ action: string; payload: Record<string, unknown> }> = [];
+    let coord = 'codex';
+    let seq = 1;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (String(url).includes('/api/v1/command')) {
+          const body = JSON.parse(String(init?.body || '{}'));
+          dispatched.push({ action: body.action, payload: body.payload });
+          if (body.action === 'update_app_setting' && body.payload?.key === 'coordinator_agent') {
+            coord = String(body.payload.value);
+            seq += 1;
+          }
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            json: async () => ({
+              ok: true,
+              message: 'ok',
+              server_boot_id: 'boot_coord',
+              seq_id: seq,
+              data: {},
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({
+            ok: true,
+            server_boot_id: 'boot_coord',
+            seq_id: seq,
+            up_to_date: false,
+            events: [],
+            state: {
+              server_boot_id: 'boot_coord',
+              seq_id: seq,
+              domain_revisions: { chat: seq, workflow: 1 },
+              settings: {
+                coordinator_agent: coord,
+                codex_quota_exhausted: true,
+              },
+              group_messages: [
+                {
+                  id: 1,
+                  message_uid: 'u1',
+                  translation_key: 'msg:codex:u1',
+                  slot_id: 'codex',
+                  sender_kind: 'you',
+                  author: 'Bạn',
+                  model_badge: '',
+                  meta: '',
+                  body: 'Lập kế hoạch sửa bug xuất WAV',
+                  translated_vi: '',
+                  is_translating: false,
+                  translation_error: '',
+                  status: 'completed',
+                  status_text: '',
+                  streaming: false,
+                  created_at_ms: 1000,
+                },
+                {
+                  id: 2,
+                  message_uid: 'e1',
+                  translation_key: 'msg:codex:e1',
+                  slot_id: 'codex',
+                  sender_kind: 'error',
+                  author: 'Codex',
+                  model_badge: '',
+                  meta: '',
+                  body: 'You have hit your usage limit (429)',
+                  translated_vi: '',
+                  is_translating: false,
+                  translation_error: '',
+                  status: 'failed',
+                  status_text: '',
+                  streaming: false,
+                  created_at_ms: 2000,
+                },
+              ],
+              slots: [],
+            },
+          }),
+        };
+      }),
+    );
+
+    render(<App />);
+
+    // Open Kênh Chung and verify rescue banner shows when Codex quota is exhausted
+    await waitFor(() => {
+      expect(screen.getByText(/Kênh Chung — Codex/i)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText(/Kênh Chung — Codex/i));
+    await waitFor(() => {
+      expect(screen.getByText(/Codex đã hết hạn mức/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Chuyển sang Carbon & Gửi lại câu vừa rồi/i })).toBeInTheDocument();
+    });
+
+    // Click quick rescue button -> updates coordinator_agent to carbon & resends last user message
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Chuyển sang Carbon & Gửi lại câu vừa rồi/i }));
+    });
+    await waitFor(() => {
+      expect(
+        dispatched.some(
+          (d) =>
+            d.action === 'update_app_setting' &&
+            d.payload.key === 'coordinator_agent' &&
+            d.payload.value === 'carbon',
+        ),
+      ).toBe(true);
+      expect(
+        dispatched.some(
+          (d) =>
+            d.action === 'send_message' &&
+            d.payload.text === 'Lập kế hoạch sửa bug xuất WAV',
+        ),
+      ).toBe(true);
+    });
+
+    // Navigate to Settings and verify Đặc vụ Điều phối chính card exists
+    fireEvent.click(screen.getByRole('button', { name: /Quay lại/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Cài đặt/i }));
+    expect(screen.getByText(/Đặc vụ Điều phối chính/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/04 · Carbon/i).length).toBeGreaterThanOrEqual(2);
+  });
 });

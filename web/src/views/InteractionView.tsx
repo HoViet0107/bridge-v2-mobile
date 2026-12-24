@@ -41,6 +41,8 @@ import {
 export const InteractionView: React.FC = () => {
   const store = useBridgeStore();
   const [search, setSearch] = useState('');
+  const isCarbonCoord = (store.state.settings.coordinator_agent ?? 'codex').toLowerCase() === 'carbon';
+  const coordName = isCarbonCoord ? 'Carbon' : 'Codex';
 
   if (store.interactionOpenChannel) {
     return (
@@ -180,8 +182,8 @@ export const InteractionView: React.FC = () => {
             <div className="text-[12.5px] font-semibold text-[#475569] px-0.5">Nhóm phối hợp</div>
             <ChannelRowCard
               channelId="group"
-              title="Kênh Chung — Codex"
-              subtitle="Nhóm phối hợp 8 Agent · Kênh gửi yêu cầu duy nhất"
+              title={`Kênh Chung — ${coordName}`}
+              subtitle={`Nhóm phối hợp 8 Agent · Điều phối chính: ${coordName}`}
               lastMsg={store.state.group_messages[store.state.group_messages.length - 1]}
               badge={pendingPlans > 0 ? `${pendingPlans} kế hoạch mới` : undefined}
               badgeTone="amber"
@@ -302,11 +304,50 @@ const InteractionThreadView: React.FC<{
 }> = ({ channelId, onBack, onGoGeneral }) => {
   const store = useBridgeStore();
   const isGroup = channelId === 'group';
+  const isCarbonCoord = (store.state.settings.coordinator_agent ?? 'codex').toLowerCase() === 'carbon';
+  const coordSlotId = isCarbonCoord ? 'carbon' : 'codex';
+  const coordName = isCarbonCoord ? 'Carbon' : 'Codex';
+  const codexQuotaZero =
+    Boolean(store.state.settings.codex_quota_exhausted) ||
+    (store.state.quotas.codex_5h_pct === 0 && store.state.quotas.codex_summary.trim().length > 0) ||
+    (store.state.quotas.codex_wk_pct === 0 && store.state.quotas.codex_summary.trim().length > 0);
   const currentSlot = isGroup
-    ? store.state.slots.find((s) => s.slot_id === 'codex')
+    ? store.state.slots.find((s) => s.slot_id === coordSlotId)
     : store.state.slots.find((s) => s.slot_id.toLowerCase() === channelId.toLowerCase());
   const identity = slotIdentity(channelId, currentSlot?.display_name, currentSlot?.role_label);
   const messages = isGroup ? store.state.group_messages : currentSlot?.messages ?? [];
+  const lastUnansweredUserText = useMemo(() => {
+    if (!isGroup || messages.length === 0) return '';
+    const last = messages[messages.length - 1];
+    if (last.sender_kind !== 'you' && last.sender_kind !== 'error') return '';
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].sender_kind === 'you' && (messages[i].body || '').trim()) {
+        return (messages[i].body || '').trim();
+      }
+      if (messages[i].sender_kind === 'agent') return '';
+    }
+    return '';
+  }, [isGroup, messages]);
+  const switchCoordinator = (agent: 'codex' | 'carbon', resendText?: string) => {
+    void store.dispatchCommand(
+      `set_coord_${agent}`,
+      'update_app_setting',
+      { key: 'coordinator_agent', value: agent },
+      resendText
+        ? {
+            onResponse: () => {
+              void store.dispatchCommand('send_msg_coord_retry', 'send_message', {
+                target: 'group',
+                text: resendText,
+                ask_plan: store.chatMode === 'plan',
+                chat_mode: store.chatMode,
+                survey_target: store.surveyTarget,
+              });
+            },
+          }
+        : undefined,
+    );
+  };
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
@@ -385,7 +426,7 @@ const InteractionThreadView: React.FC<{
             {!isGroup && <SlotIcon slotId={channelId} size="sm" />}
             <div className="min-w-0 flex-1">
               <div className="text-[14.5px] font-bold text-[#0F172A] truncate leading-tight">
-                {isGroup ? 'Kênh Chung — Codex' : `${identity.shortName} · Slot ${identity.slotNumber}`}
+                {isGroup ? `Kênh Chung — ${coordName}` : `${identity.shortName} · Slot ${identity.slotNumber}`}
               </div>
               <div className="text-[11px] text-[#475569] truncate">
                 {isGroup ? 'Nhóm phối hợp 8 Agent' : identity.roleLabel}
@@ -483,7 +524,7 @@ const InteractionThreadView: React.FC<{
               message={
                 isGroup
                   ? 'Chọn chế độ Trao đổi, Khảo sát (Tự động / Hydrogen / Helium) hoặc Lập kế hoạch rồi gửi yêu cầu.'
-                  : 'Kênh này chỉ hiển thị lịch sử. Vui lòng gửi yêu cầu mới tại Kênh Chung — Codex.'
+                  : `Kênh này chỉ hiển thị lịch sử. Vui lòng gửi yêu cầu mới tại Kênh Chung — ${coordName}.`
               }
             />
           ) : (
@@ -518,7 +559,7 @@ const InteractionThreadView: React.FC<{
         <div className="bg-white border-t border-[#E2E8F0] px-3.5 py-3 flex items-center gap-2 safe-pb">
           <Lock className="w-4 h-4 text-[#64748B] shrink-0" />
           <span className="text-[12px] text-[#475569] flex-1">
-            Kênh lịch sử chỉ đọc. Gửi yêu cầu tại Kênh chung — Codex.
+            Kênh lịch sử chỉ đọc. Gửi yêu cầu tại Kênh chung — {coordName}.
           </span>
           <button
             type="button"
@@ -530,7 +571,7 @@ const InteractionThreadView: React.FC<{
         </div>
       ) : (
         <div className="bg-white border-t border-[#E2E8F0] pt-2 px-3 pb-2.5 flex flex-col gap-2 safe-pb">
-          <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             {[
               { id: 'exchange' as const, label: 'Trao đổi' },
               { id: 'survey' as const, label: 'Khảo sát' },
@@ -555,7 +596,56 @@ const InteractionThreadView: React.FC<{
                 {m.label}
               </button>
             ))}
+            <span className="w-px h-4 bg-[#CBD5E1] shrink-0 mx-0.5" />
+            <button
+              type="button"
+              onClick={() => switchCoordinator('codex')}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap shrink-0 ${
+                !isCarbonCoord
+                  ? 'bg-[#EFF6FF] text-[#2563EB] border-[#2563EB]'
+                  : 'bg-[#F1F5F9] text-[#475569] border-[#E2E8F0]'
+              }`}
+            >
+              Codex
+            </button>
+            <button
+              type="button"
+              onClick={() => switchCoordinator('carbon')}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap shrink-0 ${
+                isCarbonCoord
+                  ? 'bg-[#EFF6FF] text-[#2563EB] border-[#2563EB]'
+                  : 'bg-[#F1F5F9] text-[#475569] border-[#E2E8F0]'
+              }`}
+            >
+              Carbon
+            </button>
           </div>
+
+          {!isCarbonCoord && codexQuotaZero && (
+            <div className="p-2.5 rounded-xl bg-[#FFFBEB] border border-[#F59E0B] flex flex-col gap-2">
+              <div className="text-[11.5px] font-semibold text-[#92400E] leading-snug">
+                ⚠ Codex đã hết hạn mức (quota/token). Chuyển sang <b>04 · Carbon</b> để tiếp quản kèm đầy đủ ngữ cảnh bàn giao?
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => switchCoordinator('carbon')}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#D97706] text-white text-[11.5px] font-bold whitespace-nowrap"
+                >
+                  Chuyển sang Carbon
+                </button>
+                {lastUnansweredUserText && (
+                  <button
+                    type="button"
+                    onClick={() => switchCoordinator('carbon', lastUnansweredUserText)}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#2563EB] text-white text-[11.5px] font-bold whitespace-nowrap"
+                  >
+                    Chuyển sang Carbon &amp; Gửi lại câu vừa rồi
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {store.chatMode === 'survey' && (
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
@@ -625,10 +715,10 @@ const InteractionThreadView: React.FC<{
               rows={1}
               placeholder={
                 store.chatMode === 'plan'
-                  ? 'Mô tả yêu cầu để Codex lập kế hoạch...'
+                  ? `Mô tả yêu cầu để ${coordName} lập kế hoạch...`
                   : store.chatMode === 'survey'
                   ? 'Nhập nội dung để Hydrogen / Helium khảo sát...'
-                  : 'Trao đổi với Codex...'
+                  : `Trao đổi với ${coordName}...`
               }
               className="flex-1 max-h-[120px] min-h-[40px] rounded-[20px] bg-[#F1F5F9] border border-[#E2E8F0] px-3.5 py-2.5 text-[14px] leading-snug focus:outline-none focus:border-[#2563EB] resize-none"
             />
@@ -637,7 +727,7 @@ const InteractionThreadView: React.FC<{
                 type="button"
                 aria-label="Dừng lượt đang chạy"
                 onClick={() => {
-                  const busySlot = store.state.slots.find((s) => s.is_busy || s.is_cancelling)?.slot_id || 'codex';
+                  const busySlot = store.state.slots.find((s) => s.is_busy || s.is_cancelling)?.slot_id || coordSlotId;
                   void store.dispatchCommand(`cancel_${busySlot}`, 'cancel_slot_turn', { slot_id: busySlot });
                 }}
                 className="w-11 h-11 rounded-full bg-[#DC2626] text-white flex items-center justify-center shrink-0"

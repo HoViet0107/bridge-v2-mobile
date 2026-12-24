@@ -811,6 +811,10 @@ const StepFlowcard: React.FC<{
   onPreviewAtt: (a: MobileStepAttachmentDto) => void;
 }> = ({ step, isLast, actionBusy, onOpenDetail, onOpenPermissions, onOpenAdjust, onSelectTurn, onPreviewAtt }) => {
   const store = useBridgeStore();
+  const coordName =
+    (store.state.settings.coordinator_agent ?? 'codex').toLowerCase() === 'carbon'
+      ? 'Carbon'
+      : 'Codex';
   const [showTurns, setShowTurns] = useState(false);
   const [expandObj, setExpandObj] = useState(false);
   const [expandAnalysis, setExpandAnalysis] = useState(false);
@@ -991,7 +995,7 @@ const StepFlowcard: React.FC<{
             <div className="p-2.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[12px] text-[#0F172A]">
               <div className="font-bold text-[#2563EB] mb-0.5 flex items-center gap-1">
                 <Sparkles className="w-3.5 h-3.5" />
-                Giải thích từ Codex
+                Giải thích từ {coordName}
               </div>
               {step.codex_explanation_vi}
             </div>
@@ -1129,7 +1133,7 @@ const StepFlowcard: React.FC<{
                 </>
               )}
               <BusyButton
-                title="Nhờ Codex giải thích"
+                title={`Nhờ ${coordName} giải thích`}
                 icon={<Sparkles className="w-4 h-4" />}
                 variant="outline"
                 isBusy={store.isActionBusy(`sl_exp_${step.task_id}`)}
@@ -1189,7 +1193,7 @@ const StepFlowcard: React.FC<{
           {!isScopeSavedReady && !step.counts_as_passed && step.blocker_case === 'verification_failed' && (
             <div className="flex flex-col gap-2">
               <BusyButton
-                title="Nhờ Codex đổi hướng & Chạy lại"
+                title={`Nhờ ${coordName} đổi hướng & Chạy lại`}
                 icon={<Sparkles className="w-4 h-4" />}
                 variant="primary"
                 isBusy={store.isActionBusy(`sl_chg_${step.task_id}`)}
@@ -1672,6 +1676,10 @@ const PermissionChecklistSheet: React.FC<{ step: MobileOriginalStepDto; onClose:
   onClose,
 }) => {
   const store = useBridgeStore();
+  const coordName =
+    (store.state.settings.coordinator_agent ?? 'codex').toLowerCase() === 'carbon'
+      ? 'Carbon'
+      : 'Codex';
   const liveStep = store.state.workflows.original_steps.find((s) => s.task_id === step.task_id) ?? step;
   const items = liveStep.pending_permission_items ?? [];
   const [selected, setSelected] = useState<Record<string, boolean>>(() => {
@@ -1764,14 +1772,14 @@ const PermissionChecklistSheet: React.FC<{ step: MobileOriginalStepDto; onClose:
         <div className="p-2.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[12px] text-[#0F172A]">
           <div className="font-bold text-[#2563EB] mb-0.5 flex items-center gap-1">
             <Sparkles className="w-3.5 h-3.5" />
-            Giải thích từ Codex
+            Giải thích từ {coordName}
           </div>
           <div className="whitespace-pre-wrap leading-relaxed">{liveStep.codex_explanation_vi}</div>
         </div>
       )}
 
       <BusyButton
-        title="Nhờ Codex giải thích"
+        title={`Nhờ ${coordName} giải thích`}
         icon={<Sparkles className="w-4 h-4" />}
         variant="outline"
         isBusy={store.isActionBusy(`sl_exp_${liveStep.task_id}`)}
@@ -1870,6 +1878,10 @@ const PlanAdjustmentSheet: React.FC<{ anchorTaskId: string; onClose: () => void 
   onClose,
 }) => {
   const store = useBridgeStore();
+  const coordName =
+    (store.state.settings.coordinator_agent ?? 'codex').toLowerCase() === 'carbon'
+      ? 'Carbon'
+      : 'Codex';
   const [reqText, setReqText] = useState('');
   const lockedSteps = store.state.workflows.original_steps.filter((s) => s.counts_as_passed);
 
@@ -1881,7 +1893,7 @@ const PlanAdjustmentSheet: React.FC<{ anchorTaskId: string; onClose: () => void 
       onClose={onClose}
       footer={
         <BusyButton
-          title="Nhờ Codex lập lộ trình điều chỉnh"
+          title={`Nhờ ${coordName} lập lộ trình điều chỉnh`}
           icon={<Sparkles className="w-4 h-4" />}
           variant="primary"
           isBusy={store.isActionBusy(`adj_plan_${anchorTaskId}`)}
@@ -1916,7 +1928,7 @@ const PlanAdjustmentSheet: React.FC<{ anchorTaskId: string; onClose: () => void 
         </BridgeCard>
       )}
       <div className="text-[12.5px] text-[#475569] leading-snug">
-        Để trống nếu muốn Codex tự phân tích điểm chặn, các lượt đã chạy và quyền bị từ chối từ bước{' '}
+        Để trống nếu muốn {coordName} tự phân tích điểm chặn, các lượt đã chạy và quyền bị từ chối từ bước{' '}
         <b>{anchorTaskId}</b> để đề xuất lộ trình mới. Hoặc nhập yêu cầu cụ thể bên dưới:
       </div>
       <textarea
@@ -2188,6 +2200,10 @@ const FlowcardDetailSheet: React.FC<{
   onOpenTurn: (t: MobileWorkflowTurnDto) => void;
 }> = ({ step, onClose, onOpenPermissions, onOpenTurn }) => {
   const store = useBridgeStore();
+  const coordName =
+    (store.state.settings.coordinator_agent ?? 'codex').toLowerCase() === 'carbon'
+      ? 'Carbon'
+      : 'Codex';
   const liveStep = store.state.workflows.original_steps.find((s) => s.task_id === step.task_id) ?? step;
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState('');
@@ -2236,7 +2252,7 @@ const FlowcardDetailSheet: React.FC<{
       </BridgeCard>
 
       <BridgeCard>
-        <div className="text-[13px] font-bold text-[#0F172A]">Hỏi Codex tại Flowcard (Chỉ đọc)</div>
+        <div className="text-[13px] font-bold text-[#0F172A]">Hỏi {coordName} tại Flowcard (Chỉ đọc)</div>
         <div className="flex gap-2">
           <input
             value={question}

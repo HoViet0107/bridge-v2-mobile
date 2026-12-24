@@ -572,6 +572,8 @@ export interface MobileSettingsDto {
   codex_cli_version: string;
   agy_cli_status: string;
   agy_cli_version: string;
+  coordinator_agent?: string;
+  codex_quota_exhausted?: boolean;
 }
 
 export interface MobileSyncStateDto {

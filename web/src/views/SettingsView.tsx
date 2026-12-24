@@ -16,6 +16,7 @@ import {
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Wifi,
   Wrench,
@@ -25,6 +26,63 @@ import { connectionPalette } from '../core/theme';
 import { isCloudflareEndpoint } from '../core/types';
 import { AppRootHeaderBar } from '../components/HeaderBar';
 import { BridgeCard, BusyButton, SlotIcon, StatusPill } from '../components/UiAtoms';
+
+const CoordinatorAgentCard: React.FC = () => {
+  const store = useBridgeStore();
+  const isCarbonCoord = (store.state.settings.coordinator_agent ?? 'codex').toLowerCase() === 'carbon';
+  const switchCoordinator = (agent: 'codex' | 'carbon') => {
+    void store.dispatchCommand(
+      `set_coord_${agent}`,
+      'update_app_setting',
+      { key: 'coordinator_agent', value: agent },
+    );
+  };
+  return (
+    <BridgeCard>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-[13.5px] font-bold text-[#0F172A]">
+            <Sparkles className="w-4 h-4 text-[#2563EB] shrink-0" />
+            <span>Đặc vụ Điều phối chính</span>
+          </div>
+          <div className="text-[11.5px] text-[#64748B] leading-snug mt-0.5">
+            Tự động điều hướng Kênh Chung, Lập kế hoạch, Điều chỉnh kế hoạch &amp; Thẩm định quyền (bàn giao đủ ngữ cảnh 2 chiều).
+          </div>
+        </div>
+        <StatusPill
+          text={isCarbonCoord ? '04 · Carbon' : '01 · Codex'}
+          tone={isCarbonCoord ? 'blue' : 'green'}
+        />
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {[
+          { key: 'codex' as const, label: '01 · Codex', sub: 'Mặc định (OpenAI)', active: !isCarbonCoord },
+          { key: 'carbon' as const, label: '04 · Carbon', sub: 'AGY · Chỉ đọc', active: isCarbonCoord },
+        ].map((opt) => (
+          <button
+            key={opt.key}
+            type="button"
+            disabled={!store.isConnectedToPc}
+            onClick={() => switchCoordinator(opt.key)}
+            className={`py-2 px-2.5 rounded-xl border text-left transition-colors ${
+              opt.active
+                ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                : 'bg-[#F8FAFC] text-[#0F172A] border-[#CBD5E1]'
+            } ${!store.isConnectedToPc ? 'opacity-60' : ''}`}
+          >
+            <div className="text-[12.5px] font-bold">{opt.label}</div>
+            <div className={`text-[10.5px] ${opt.active ? 'text-[#DBEAFE]' : 'text-[#64748B]'}`}>{opt.sub}</div>
+          </button>
+        ))}
+      </div>
+      {store.state.settings.codex_quota_exhausted && !isCarbonCoord && (
+        <div className="text-[11.5px] font-semibold text-[#92400E] bg-[#FFFBEB] border border-[#F59E0B] rounded-lg px-2.5 py-1.5">
+          Codex hiện đã hết hạn mức (quota/token) — khuyên chuyển sang <b>04 · Carbon</b> để tiếp tục ngay.
+        </div>
+      )}
+    </BridgeCard>
+  );
+};
 
 type SettingsPageId =
   | 'general'
@@ -128,6 +186,9 @@ export const SettingsView: React.FC = () => {
             </div>
           </BridgeCard>
         </button>
+
+        {/* Primary Coordinator Quick Selector */}
+        <CoordinatorAgentCard />
 
         {/* Group 1 */}
         <SettingsGroup title="Kết nối &amp; Tùy chỉnh chung">
@@ -515,6 +576,7 @@ const SettingsSubPage: React.FC<{ page: SettingsPageId }> = ({ page }) => {
   if (page === 'agents') {
     return (
       <>
+        <CoordinatorAgentCard />
         <BridgeCard>
           <div className="text-[14px] font-bold text-[#0F172A]">Kiến trúc 6 Slot + 2 Orchestrator</div>
           <div className="flex flex-col gap-2">
@@ -556,6 +618,7 @@ const SettingsSubPage: React.FC<{ page: SettingsPageId }> = ({ page }) => {
     const isAuto = ['selected_task', 'bounded_auto', 'auto'].includes(curMode);
     return (
       <>
+        <CoordinatorAgentCard />
         <BridgeCard>
           <div className="text-[13.5px] font-bold text-[#0F172A]">Chế độ thực thi mặc định</div>
           <div className="grid grid-cols-2 gap-2">
