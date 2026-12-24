@@ -182,14 +182,17 @@ export const BottomSheet: React.FC<{
   open: boolean;
   title: string;
   subtitle?: string;
+  footer?: React.ReactNode;
   onClose: () => void;
   children: React.ReactNode;
-}> = ({ open, title, subtitle, onClose, children }) => {
+}> = ({ open, title, subtitle, footer, onClose, children }) => {
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/35 backdrop-blur-[1px]" onClick={onClose}>
       <div
-        className="w-full max-w-[600px] mx-auto bg-[#F8FAFC] rounded-t-[20px] max-h-[92dvh] flex flex-col shadow-2xl border-t border-[#E2E8F0] safe-pb"
+        className={`w-full max-w-[600px] mx-auto bg-[#F8FAFC] rounded-t-[20px] max-h-[92dvh] flex flex-col shadow-2xl border-t border-[#E2E8F0] ${
+          footer ? '' : 'safe-pb'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-4 py-3 bg-white rounded-t-[20px] border-b border-[#E2E8F0] shrink-0">
@@ -207,6 +210,11 @@ export const BottomSheet: React.FC<{
           </button>
         </div>
         <div className="overflow-y-auto scroll-ios p-3.5 flex flex-col gap-3 flex-1">{children}</div>
+        {footer && (
+          <div className="px-4 pt-2.5 pb-3 bg-white border-t border-[#E2E8F0] safe-pb shrink-0">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );

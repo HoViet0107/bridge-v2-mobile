@@ -346,9 +346,9 @@ const WorkflowDetailTimeline: React.FC<{ taskId: string; onBack: () => void }> =
             </div>
             <div className="text-[10.5px] font-mono text-[#64748B] truncate">
               {isSyncedActive && wf.created_at_full_label
-                ? `Tạo lúc ${wf.created_at_full_label} · ${taskId}`
+                ? `Tạo lúc ${wf.created_at_full_label}`
                 : summary?.created_at_full_label
-                ? `Tạo lúc ${summary.created_at_full_label} · ${taskId}`
+                ? `Tạo lúc ${summary.created_at_full_label}`
                 : taskId}
             </div>
           </div>
@@ -794,6 +794,15 @@ const StepFlowcard: React.FC<{
   const badgeTone = toneColors(step.status_tone);
   const isAnalyzingStep = step.step_analysis?.status === 'loading' || store.isActionBusy(`an_step_${step.task_id}`);
   const perms = step.pending_permission_items ?? [];
+  const isScopeSavedReady =
+    !step.counts_as_passed &&
+    (step.blocker_case === 'scope_saved_ready' ||
+      step.scope_expansion?.status === 'approved' ||
+      Boolean(step.scope_expansion?.can_run_repair_step));
+  const savedExtraPaths =
+    step.scope_expansion?.saved_paths && step.scope_expansion.saved_paths.length > 0
+      ? step.scope_expansion.saved_paths
+      : step.scope_expansion?.proposed_add_paths ?? [];
 
   return (
     <div id={`step-${step.task_id}`} className="shrink-0 flex gap-2.5 items-stretch">
@@ -830,14 +839,14 @@ const StepFlowcard: React.FC<{
         >
           <button type="button" onClick={onOpenDetail} className="w-full text-left flex flex-col gap-1">
             <div className="flex items-start justify-between gap-2">
-              <div className="text-[14px] font-bold text-[#0F172A] leading-snug">
+              <div className="text-[14px] font-bold text-[#0F172A] leading-snug min-w-0 flex-1">
                 Bước {step.step_number}: {step.title}
               </div>
               <span
-                className="text-[10.5px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0"
+                className="text-[10.5px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 max-w-[46%] truncate"
                 style={{ color: badgeTone.fg, backgroundColor: badgeTone.bg, border: `1px solid ${badgeTone.border}` }}
               >
-                {step.status_label}
+                {isScopeSavedReady ? 'Đã lưu phạm vi' : step.status_label}
               </span>
             </div>
             {(step.latest_actor || step.latest_time_label) && (
@@ -863,6 +872,26 @@ const StepFlowcard: React.FC<{
                 >
                   {expandObj ? 'Thu gọn ▴' : 'Xem đầy đủ ▾'}
                 </button>
+              )}
+            </div>
+          ) : isScopeSavedReady ? (
+            <div className="p-2.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[12px] flex flex-col gap-1.5">
+              <div className="font-bold text-[#1E3A8A] flex items-start gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
+                <span>Đã lưu phạm vi tệp bổ sung ({step.target_paths.length} tệp)</span>
+              </div>
+              <div className="text-[#334155] leading-snug">
+                Quyền mở rộng tệp đã được lưu an toàn. Bấm nút bên dưới để đặc vụ chạy tiếp bước này.
+              </div>
+              {savedExtraPaths.length > 0 && (
+                <div className="text-[11px] font-mono text-[#2563EB] flex flex-col gap-0.5">
+                  {savedExtraPaths.slice(0, 6).map((p) => (
+                    <span key={p} className="break-words [overflow-wrap:anywhere] leading-snug">• {p}</span>
+                  ))}
+                  {savedExtraPaths.length > 6 && (
+                    <span className="text-[#64748B]">+ {savedExtraPaths.length - 6} tệp khác</span>
+                  )}
+                </div>
               )}
             </div>
           ) : !step.blocker_case && !step.needs_attention && !step.needs_reverify && !step.needs_reassessment ? (
@@ -915,7 +944,7 @@ const StepFlowcard: React.FC<{
               {step.scope_expansion && step.scope_expansion.proposed_add_paths.length > 0 && step.blocker_case === 'permission' && (
                 <div className="text-[11px] font-mono text-[#2563EB] flex flex-col gap-0.5 mt-1">
                   {step.scope_expansion.proposed_add_paths.slice(0, 4).map((p) => (
-                    <span key={p} className="truncate">• {p}</span>
+                    <span key={p} className="break-words [overflow-wrap:anywhere] leading-snug">• {p}</span>
                   ))}
                 </div>
               )}
@@ -983,7 +1012,45 @@ const StepFlowcard: React.FC<{
           )}
 
           {/* Contextual Blocker Action Deck */}
-          {!step.counts_as_passed && step.blocker_case === 'permission' && (
+          {isScopeSavedReady && (
+            <div className="flex flex-col gap-2">
+              <BusyButton
+                title="Chạy tiếp bước này"
+                busyTitle="Đang chạy tiếp..."
+                icon={<Play className="w-4 h-4" />}
+                variant="primary"
+                isBusy={store.isActionBusy(`sl_apr_${step.task_id}`)}
+                disabled={!store.isConnectedToPc || actionBusy}
+                fullWidth
+                onClick={() =>
+                  void store.dispatchCommand(`sl_apr_${step.task_id}`, 'streamlined_approve_continue', {
+                    task_id: step.task_id,
+                  })
+                }
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <BusyButton
+                  title="Điều chỉnh kế hoạch"
+                  variant="outline"
+                  disabled={!store.isConnectedToPc}
+                  onClick={onOpenAdjust}
+                />
+                <BusyButton
+                  title="Tạm dừng"
+                  variant="amber"
+                  isBusy={store.isActionBusy(`sl_pau_${step.task_id}`)}
+                  disabled={!store.isConnectedToPc}
+                  onClick={() =>
+                    void store.dispatchCommand(`sl_pau_${step.task_id}`, 'streamlined_pause', {
+                      task_id: step.task_id,
+                    })
+                  }
+                />
+              </div>
+            </div>
+          )}
+
+          {!isScopeSavedReady && !step.counts_as_passed && step.blocker_case === 'permission' && (
             <div className="flex flex-col gap-2">
               {perms.length > 0 ? (
                 <BusyButton
@@ -1041,7 +1108,7 @@ const StepFlowcard: React.FC<{
             </div>
           )}
 
-          {!step.counts_as_passed && step.blocker_case === 'permission_rejected' && (
+          {!isScopeSavedReady && !step.counts_as_passed && step.blocker_case === 'permission_rejected' && (
             <div className="flex flex-col gap-2">
               {step.rejected_permission_summary && (
                 <div className="text-[11.5px] font-semibold text-[#D97706] bg-[#FEF3C7] p-2 rounded-lg border border-[#FDE68A]">
@@ -1083,7 +1150,7 @@ const StepFlowcard: React.FC<{
             </div>
           )}
 
-          {!step.counts_as_passed && step.blocker_case === 'verification_failed' && (
+          {!isScopeSavedReady && !step.counts_as_passed && step.blocker_case === 'verification_failed' && (
             <div className="flex flex-col gap-2">
               <BusyButton
                 title="Nhờ Codex đổi hướng & Chạy lại"
@@ -1128,7 +1195,7 @@ const StepFlowcard: React.FC<{
             </div>
           )}
 
-          {!step.counts_as_passed && step.blocker_case === 'disconnected' && (
+          {!isScopeSavedReady && !step.counts_as_passed && step.blocker_case === 'disconnected' && (
             <div className="grid grid-cols-2 gap-2">
               <BusyButton
                 title="Kết nối lại & Chạy tiếp"
@@ -1155,7 +1222,7 @@ const StepFlowcard: React.FC<{
             </div>
           )}
 
-          {!step.counts_as_passed && !step.blocker_case && step.can_start_step && (
+          {!isScopeSavedReady && !step.counts_as_passed && !step.blocker_case && step.can_start_step && (
             <BusyButton
               title="Bắt đầu bước này"
               icon={<Play className="w-4 h-4" />}
@@ -1273,7 +1340,7 @@ const StepFlowcard: React.FC<{
                     <>
                       <div className="flex flex-col gap-0.5 text-[11px] font-mono text-[#334155]">
                         {step.commit_suggestion.designated_files.slice(0, 5).map((f) => (
-                          <span key={f} className="truncate">• {f}</span>
+                          <span key={f} className="break-words [overflow-wrap:anywhere] leading-snug">• {f}</span>
                         ))}
                         {step.commit_suggestion.designated_files.length > 5 && (
                           <span className="text-[#64748B]">
@@ -1281,11 +1348,12 @@ const StepFlowcard: React.FC<{
                           </span>
                         )}
                       </div>
-                      <input
+                      <textarea
+                        rows={2}
                         value={commitMsg}
                         onChange={(e) => setCommitMsg(e.target.value)}
                         placeholder="Nội dung commit..."
-                        className="rounded-lg border border-[#CBD5E1] px-2.5 py-2 text-[12px] bg-white"
+                        className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[12px] leading-snug bg-white resize-none focus:outline-none focus:border-[#2563EB]"
                       />
                     </>
                   )}
@@ -1339,13 +1407,16 @@ const StepFlowcard: React.FC<{
             </div>
           )}
 
-          {/* Card Footer */}
-          <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#F1F5F9]">
-            <div className="flex items-center gap-2 min-w-0">
+          {/* Card Footer — responsive wrapping pills so labels never collide on narrow iPhone viewports */}
+          <div
+            data-testid={`step-footer-${step.task_id}`}
+            className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-[#F1F5F9]"
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={onOpenDetail}
-                className="text-[12px] font-bold text-[#2563EB] whitespace-nowrap"
+                className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11.5px] font-bold text-[#2563EB] whitespace-nowrap shrink-0 active:bg-[#EFF6FF]"
               >
                 Báo cáo & tệp ({step.target_paths.length}) ›
               </button>
@@ -1357,9 +1428,9 @@ const StepFlowcard: React.FC<{
                     task_id: step.task_id,
                   })
                 }
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-[#EFF6FF] text-[#2563EB] text-[11px] font-semibold whitespace-nowrap disabled:opacity-50"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#2563EB] text-[11px] font-semibold whitespace-nowrap shrink-0 disabled:opacity-50 active:bg-[#DBEAFE]"
               >
-                {isAnalyzingStep ? <Loader2 className="w-3 h-3 animate-spin" /> : <Wand2 className="w-3 h-3" />}
+                {isAnalyzingStep ? <Loader2 className="w-3 h-3 animate-spin shrink-0" /> : <Wand2 className="w-3 h-3 shrink-0" />}
                 {isAnalyzingStep ? 'Đang phân tích...' : 'Phân tích bước'}
               </button>
             </div>
@@ -1367,10 +1438,10 @@ const StepFlowcard: React.FC<{
               <button
                 type="button"
                 onClick={() => setShowTurns((v) => !v)}
-                className="inline-flex items-center gap-0.5 text-[11.5px] font-semibold text-[#475569] whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11.5px] font-semibold text-[#475569] whitespace-nowrap shrink-0 ml-auto active:bg-[#F1F5F9]"
               >
-                {showTurns ? 'Ẩn' : `Lịch sử (${step.turns.length})`}
-                {showTurns ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                {showTurns ? 'Ẩn lịch sử' : `Lịch sử (${step.turns.length})`}
+                {showTurns ? <ChevronUp className="w-3.5 h-3.5 shrink-0" /> : <ChevronDown className="w-3.5 h-3.5 shrink-0" />}
               </button>
             )}
           </div>
@@ -1407,6 +1478,19 @@ const StepFlowcard: React.FC<{
   );
 };
 
+function permissionKindLabel(kind: string): string {
+  switch (kind) {
+    case 'scope_file':
+      return 'Thêm tệp vào phạm vi';
+    case 'file_delete':
+      return 'Xóa tệp (có sao lưu)';
+    case 'command':
+      return 'Chạy lệnh';
+    default:
+      return 'Quyền công cụ';
+  }
+}
+
 const PermissionChecklistSheet: React.FC<{ step: MobileOriginalStepDto; onClose: () => void }> = ({
   step,
   onClose,
@@ -1418,6 +1502,18 @@ const PermissionChecklistSheet: React.FC<{ step: MobileOriginalStepDto; onClose:
     for (const i of items) map[i.item_id] = i.selected_by_default;
     return map;
   });
+  const [expandedReasons, setExpandedReasons] = useState<Record<string, boolean>>({});
+  const selectedCount = items.filter((i) => selected[i.item_id]).length;
+  const allSelected = items.length > 0 && selectedCount === items.length;
+  const isBusy =
+    store.isActionBusy(`perm_dec_${step.task_id}`) || store.isActionBusy(`sl_apr_${step.task_id}`);
+
+  const toggleAll = () => {
+    const nextVal = !allSelected;
+    const map: Record<string, boolean> = {};
+    for (const i of items) map[i.item_id] = nextVal;
+    setSelected(map);
+  };
 
   const decide = (approve: boolean) => {
     const paths = items.filter((i) => selected[i.item_id] && i.kind !== 'command').map((i) => i.title);
@@ -1431,7 +1527,20 @@ const PermissionChecklistSheet: React.FC<{ step: MobileOriginalStepDto; onClose:
         selected_paths: approve ? paths : [],
         selected_commands: approve ? cmds : [],
       },
-      { onResponse: () => onClose() },
+      {
+        suppressErrorToast: approve ? (err) => err.includes('HG-06') : false,
+        onResponse: () => onClose(),
+        onError: (err) => {
+          if (approve && err.includes('HG-06')) {
+            onClose();
+            if (err.includes('đã được lưu')) {
+              void store.dispatchCommand(`sl_apr_${step.task_id}`, 'streamlined_approve_continue', {
+                task_id: step.task_id,
+              });
+            }
+          }
+        },
+      },
     );
   };
 
@@ -1441,18 +1550,56 @@ const PermissionChecklistSheet: React.FC<{ step: MobileOriginalStepDto; onClose:
       title="Yêu cầu quyền đang chờ"
       subtitle={`Bước ${step.step_number}: ${step.title}`}
       onClose={onClose}
+      footer={
+        <div className="grid grid-cols-2 gap-2">
+          <BusyButton
+            title="Từ chối"
+            variant="danger"
+            isBusy={isBusy}
+            onClick={() => decide(false)}
+          />
+          <BusyButton
+            title={
+              items.length > 1 ? `Cho phép (${selectedCount})` : 'Cho phép & Chạy tiếp'
+            }
+            busyTitle="Đang áp dụng..."
+            variant="primary"
+            isBusy={isBusy}
+            disabled={items.length > 0 && selectedCount === 0}
+            onClick={() => decide(true)}
+          />
+        </div>
+      }
     >
+      {items.length > 0 && (
+        <div className="flex items-center justify-between gap-2 text-[12px] text-[#475569]">
+          <span className="leading-snug">
+            Chọn đúng mục bạn muốn cho phép rồi bấm <b>Cho phép &amp; Chạy tiếp</b>.
+          </span>
+          {items.length > 1 && (
+            <button
+              type="button"
+              onClick={toggleAll}
+              className="text-[11.5px] font-bold text-[#2563EB] whitespace-nowrap shrink-0"
+            >
+              {allSelected ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
+            </button>
+          )}
+        </div>
+      )}
+
       {items.length === 0 ? (
         <div className="text-[13px] text-[#64748B]">Không có mục quyền cụ thể.</div>
       ) : (
         items.map((item) => {
           const checked = Boolean(selected[item.item_id]);
+          const reasonLong = (item.reason_vi || '').length > 160;
+          const reasonOpen = Boolean(expandedReasons[item.item_id]);
           return (
-            <button
+            <div
               key={item.item_id}
-              type="button"
               onClick={() => setSelected((prev) => ({ ...prev, [item.item_id]: !prev[item.item_id] }))}
-              className={`w-full text-left p-3 rounded-xl border flex items-start gap-2.5 ${
+              className={`cursor-pointer w-full text-left p-3 rounded-xl border flex items-start gap-2.5 transition-colors ${
                 checked ? 'bg-[#EFF6FF] border-[#2563EB]' : 'bg-white border-[#E2E8F0]'
               }`}
             >
@@ -1463,30 +1610,44 @@ const PermissionChecklistSheet: React.FC<{ step: MobileOriginalStepDto; onClose:
               >
                 {checked && <Check className="w-3.5 h-3.5" strokeWidth={3} />}
               </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-[12.5px] font-mono font-bold text-[#0F172A] break-all">{item.title}</div>
-                <div className="text-[11px] text-[#64748B] mt-0.5">
-                  {item.actor_label} · {item.reason_vi}
+              <div className="min-w-0 flex-1 flex flex-col gap-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-[#CBD5E1] text-[#334155]">
+                    {permissionKindLabel(item.kind)}
+                  </span>
+                  {item.actor_label && (
+                    <span className="text-[10.5px] font-semibold text-[#64748B] truncate">
+                      {item.actor_label}
+                    </span>
+                  )}
                 </div>
+                <div className="text-[12.5px] font-mono font-bold text-[#0F172A] break-words [overflow-wrap:anywhere] leading-snug">
+                  {item.title}
+                </div>
+                {item.reason_vi && (
+                  <div className="text-[11.5px] text-[#475569] leading-relaxed">
+                    <span className={reasonLong && !reasonOpen ? 'line-clamp-3' : 'whitespace-pre-wrap'}>
+                      {item.reason_vi}
+                    </span>
+                    {reasonLong && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setExpandedReasons((prev) => ({ ...prev, [item.item_id]: !prev[item.item_id] }));
+                        }}
+                        className="block mt-1 text-[11px] font-bold text-[#2563EB]"
+                      >
+                        {reasonOpen ? 'Thu gọn ▴' : 'Xem thêm lý do ▾'}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
-            </button>
+            </div>
           );
         })
       )}
-      <div className="grid grid-cols-2 gap-2 pt-1">
-        <BusyButton
-          title="Từ chối"
-          variant="danger"
-          isBusy={store.isActionBusy(`perm_dec_${step.task_id}`)}
-          onClick={() => decide(false)}
-        />
-        <BusyButton
-          title="Cho phép đã chọn"
-          variant="primary"
-          isBusy={store.isActionBusy(`perm_dec_${step.task_id}`)}
-          onClick={() => decide(true)}
-        />
-      </div>
     </BottomSheet>
   );
 };

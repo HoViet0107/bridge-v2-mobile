@@ -257,6 +257,7 @@ export interface BridgeStoreContextValue {
     payload?: Record<string, unknown>,
     opts?: {
       successToast?: string;
+      suppressErrorToast?: boolean | ((errMsg: string) => boolean);
       onError?: (err: string) => void;
       onResponse?: (resp: CommandResponseDto) => void;
     },
@@ -1190,6 +1191,17 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
     [applyIncomingState, fetchDeltaCatchUp, showToast, startWebSocket],
   );
 
+function humanizeCommandError(raw: string): string {
+  const txt = (raw || '').trim();
+  if (!txt) return 'Thao tác không thành công.';
+  if (txt.includes('HG-06') && txt.includes('đã được lưu')) {
+    return 'Phạm vi tệp mở rộng đã được lưu. Hãy bấm "Chạy tiếp bước này" để đặc vụ tiếp tục.';
+  }
+  return txt
+    .replace(/^HG-\d+\s*:\s*/i, '')
+    .replace(/'Chạy bước sửa'/g, '"Chạy tiếp bước này"');
+}
+
   const dispatchCommand = useCallback(
     async (
       busyKey: string,
@@ -1197,6 +1209,7 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
       payload: Record<string, unknown> = {},
       opts?: {
         successToast?: string;
+        suppressErrorToast?: boolean | ((errMsg: string) => boolean);
         onError?: (err: string) => void;
         onResponse?: (resp: CommandResponseDto) => void;
       },
@@ -1295,7 +1308,13 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
           opts?.onResponse?.(decoded);
         } else {
           const errMsg = decoded.error || decoded.message || 'Thao tác không thành công.';
-          showToast(errMsg, 'red');
+          const shouldSuppress =
+            typeof opts?.suppressErrorToast === 'function'
+              ? opts.suppressErrorToast(errMsg)
+              : Boolean(opts?.suppressErrorToast);
+          if (!shouldSuppress) {
+            showToast(humanizeCommandError(errMsg), 'red');
+          }
           opts?.onError?.(errMsg);
         }
       } catch (err) {

@@ -101,64 +101,64 @@ const AppShell: React.FC = () => {
         </nav>
       )}
 
-      {/* In-App Notification Banner (Top Overlay — only N2/N3/N4 actionable/important alerts) */}
-      {store.activeBanner && (
-        <div className="fixed top-2 left-1/2 -translate-x-1/2 w-[calc(100%-20px)] max-w-[560px] z-50 safe-pt">
-          <div
-            onClick={() => store.openBanner(store.activeBanner!)}
-            className="cursor-pointer bg-white rounded-2xl p-3 shadow-xl border flex items-start gap-2.5"
-            style={{
-              borderColor:
-                store.activeBanner.variant === 'criticalAlert'
-                  ? '#FECACA'
-                  : store.activeBanner.variant === 'decisionRequired'
-                  ? '#FDE68A'
-                  : '#BFDBFE',
-            }}
-          >
-            <div className="w-8 h-8 rounded-full bg-[#F1F5F9] flex items-center justify-center shrink-0">
-              <NotifGlyph title={store.activeBanner.title} tone={store.activeBanner.tone} size={18} />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-[13px] font-bold text-[#0F172A] truncate">{store.activeBanner.title}</div>
-              {store.activeBanner.body && (
-                <div className="text-[11.5px] text-[#475569] line-clamp-2">{store.activeBanner.body}</div>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                store.dismissBanner();
+      {/* Top Overlay Stack: In-App Notification Banner + Transient Action Toast (above BottomSheets, never covers bottom buttons) */}
+      {(store.activeBanner || store.toast) && (
+        <div className="fixed top-0 inset-x-0 z-[70] safe-pt pt-2.5 px-3 flex flex-col items-center gap-2 pointer-events-none">
+          {store.activeBanner && (
+            <div
+              onClick={() => store.openBanner(store.activeBanner!)}
+              className="pointer-events-auto w-full max-w-[540px] cursor-pointer bg-white rounded-2xl p-3 shadow-xl border flex items-start gap-2.5"
+              style={{
+                borderColor:
+                  store.activeBanner.variant === 'criticalAlert'
+                    ? '#FECACA'
+                    : store.activeBanner.variant === 'decisionRequired'
+                    ? '#FDE68A'
+                    : '#BFDBFE',
               }}
-              className="text-[#64748B] p-1 shrink-0"
             >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      )}
+              <div className="w-8 h-8 rounded-full bg-[#F1F5F9] flex items-center justify-center shrink-0">
+                <NotifGlyph title={store.activeBanner.title} tone={store.activeBanner.tone} size={18} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-bold text-[#0F172A] truncate">{store.activeBanner.title}</div>
+                {store.activeBanner.body && (
+                  <div className="text-[11.5px] text-[#475569] line-clamp-2">{store.activeBanner.body}</div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  store.dismissBanner();
+                }}
+                className="text-[#64748B] p-1 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
 
-      {/* Transient Bottom Action Toast */}
-      {store.toast && (
-        <div className="fixed bottom-[70px] left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[540px] z-50 pointer-events-auto">
-          <div
-            onClick={() => store.dismissToast()}
-            className="rounded-xl px-3.5 py-2.5 shadow-lg text-[12.5px] font-semibold flex items-center justify-between gap-2 text-white"
-            style={{
-              backgroundColor:
-                store.toast.tone === 'green'
-                  ? '#15803D'
-                  : store.toast.tone === 'red'
-                  ? '#DC2626'
-                  : store.toast.tone === 'amber'
-                  ? '#D97706'
-                  : '#2563EB',
-            }}
-          >
-            <span className="leading-snug">{store.toast.message}</span>
-            <X className="w-4 h-4 shrink-0 opacity-85" />
-          </div>
+          {store.toast && (
+            <div
+              data-testid="app-top-toast"
+              onClick={() => store.dismissToast()}
+              className="pointer-events-auto w-full max-w-[540px] cursor-pointer rounded-xl px-3.5 py-2.5 shadow-lg text-[12.5px] font-semibold flex items-center justify-between gap-2 text-white"
+              style={{
+                backgroundColor:
+                  store.toast.tone === 'green'
+                    ? '#15803D'
+                    : store.toast.tone === 'red'
+                    ? '#DC2626'
+                    : store.toast.tone === 'amber'
+                    ? '#D97706'
+                    : '#2563EB',
+              }}
+            >
+              <span className="leading-snug">{store.toast.message}</span>
+              <X className="w-4 h-4 shrink-0 opacity-85" />
+            </div>
+          )}
         </div>
       )}
 

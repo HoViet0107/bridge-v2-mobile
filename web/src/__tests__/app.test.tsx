@@ -297,4 +297,277 @@ describe('Bridge V2 Mobile Web PWA 5-tab UI', () => {
     fireEvent.click(collapseYouBtn);
     expect(screen.getByRole('button', { name: /^Xem đầy đủ ▾$/i })).toBeInTheDocument();
   });
+
+  it('prevents StepFlowcard footer overlap, uses textarea for commit message, and handles HG-06 gracefully in PermissionChecklistSheet', async () => {
+    localStorage.setItem(
+      'bridge_pwa_endpoint_v1',
+      JSON.stringify({
+        host: '127.0.0.1',
+        port: 47821,
+        token: 'tok-test',
+        deviceId: 'dev-test',
+        pcName: 'PC-Test',
+        ntfyServer: 'https://ntfy.sh',
+        ntfyTopic: '',
+        serverBootId: 'boot_wf',
+        mode: 'tailscale',
+        scheme: 'http',
+      }),
+    );
+
+    const calledActions: Array<{ action: string; payload: Record<string, unknown> }> = [];
+    const wfState = {
+      server_boot_id: 'boot_wf',
+      seq_id: 3,
+      domain_revisions: { workflow: 2, chat: 1 },
+      workflows: {
+        active_task_id: 'TASK-S4',
+        workflow_group_title: 'Đóng gói và nghiệm thu bản Windows giao khách',
+        created_at_full_label: '24/12/2026 08:01',
+        active_task_state_label: 'Cần bạn xử lý',
+        active_task_state_tone: 'amber',
+        total_steps: 2,
+        passed_steps_count: 1,
+        attention_steps_count: 1,
+        pending_steps_count: 0,
+        control_state: 'idle',
+        execution_mode: 'selected_task',
+        tasks: [
+          {
+            task_id: 'TASK-S4',
+            title: 'Đóng gói và nghiệm thu bản Windows giao khách',
+            objective: 'Kiểm thử và đóng gói',
+            state: 'blocked',
+            state_label: 'Cần bạn xử lý',
+            state_tone: 'amber',
+            target_paths: ['scripts/a.mjs'],
+            total_steps: 2,
+            completed_steps: 1,
+            user_accepted: false,
+            created_at: '2026-12-24T08:01:00Z',
+            created_at_full_label: '24/12/2026 08:01',
+          },
+        ],
+        original_steps: [
+          {
+            step_number: 3,
+            task_id: 'TASK-S3',
+            title: 'Cập nhật tài nguyên build',
+            objective: 'Chuẩn bị tệp build',
+            status_kind: 'passed',
+            status_label: 'Đã xong',
+            status_tone: 'green',
+            counts_as_passed: true,
+            needs_attention: false,
+            needs_reverify: false,
+            needs_reassessment: false,
+            blocker_case: '',
+            target_paths: ['package.json', 'src/main/ai/installer.ts', 'src/main/audio/worker.py'],
+            turns: [
+              {
+                turn_id: 't1',
+                operation_id: 'OP-1',
+                task_id: 'TASK-S3',
+                attempt_index: 1,
+                sequence_order: 1,
+                kind: 'exec',
+                action_label: 'Thực thi',
+                slot_id: 'neon',
+                slot_name: 'Neon',
+                time_label: '08:40',
+                outcome_kind: 'passed',
+                outcome_label: 'Đạt',
+                outcome_tone: 'green',
+                headline: 'Hoàn tất',
+                summary_line: 'OK',
+                has_report: false,
+                report_text: '',
+              },
+            ],
+            attachments: [],
+            commit_suggestion: {
+              scope_label: 'TASK-S3',
+              commit_message: 'feat(TASK-S3 · bước 3/4): cập nhật tài nguyên đóng gói',
+              designated_files: ['package.json', 'src/main/ai/installer.ts'],
+              excluded_junk_count: 0,
+              luna_available: true,
+              committed_hash: '',
+              commit_error: '',
+            },
+          },
+          {
+            step_number: 4,
+            task_id: 'TASK-S4',
+            title: 'Đóng gói và nghiệm thu bản Windows giao khách',
+            objective: 'Chạy kiểm thử cuối',
+            status_kind: 'needs_attention',
+            status_label: 'Chờ duyệt thêm 1 tệp',
+            status_tone: 'amber',
+            counts_as_passed: false,
+            needs_attention: true,
+            needs_reverify: false,
+            needs_reassessment: false,
+            blocker_case: 'permission',
+            issue_headline: 'Chờ duyệt thêm 1 tệp',
+            impact_summary: 'Đề nghị thêm 1 tệp vào phạm vi hiện tại.',
+            target_paths: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts'],
+            turns: [
+              {
+                turn_id: 't2',
+                operation_id: 'OP-2',
+                task_id: 'TASK-S4',
+                attempt_index: 1,
+                sequence_order: 1,
+                kind: 'verify',
+                action_label: 'Kiểm chứng',
+                slot_id: 'carbon',
+                slot_name: 'Carbon',
+                time_label: '08:59',
+                outcome_kind: 'blocked',
+                outcome_label: 'Bị chặn',
+                outcome_tone: 'amber',
+                headline: 'Cần mở rộng phạm vi',
+                summary_line: 'Thiếu 1 tệp test',
+                has_report: false,
+                report_text: '',
+              },
+            ],
+            attachments: [],
+            pending_permission_items: [
+              {
+                item_id: 'p1',
+                kind: 'scope_file',
+                title: 'scripts/check-windows-package-resources.test.mjs',
+                actor_label: 'Carbon',
+                reason_vi: 'Cần sửa tệp kiểm thử tài nguyên Windows để khớp bản đóng gói.',
+                selected_by_default: true,
+              },
+            ],
+            scope_expansion: {
+              approval_id: 'ap-1',
+              status: 'pending',
+              status_label: 'Chờ duyệt thêm 1 tệp',
+              status_tone: 'amber',
+              current_paths: ['a.ts'],
+              proposed_add_paths: ['scripts/check-windows-package-resources.test.mjs'],
+              after_paths: ['a.ts', 'scripts/check-windows-package-resources.test.mjs'],
+              saved_paths: [],
+              can_approve_da3: true,
+              can_run_repair_step: false,
+            },
+          },
+        ],
+      },
+      slots: [],
+    };
+
+    const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes('/api/v1/command') && init?.body) {
+        const parsed = JSON.parse(String(init.body));
+        calledActions.push({ action: parsed.action, payload: parsed.payload });
+        if (parsed.action === 'streamlined_decide_permission_items') {
+          return {
+            ok: false,
+            status: 200,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            json: async () => ({
+              ok: false,
+              error:
+                "HG-06: Phạm vi mở rộng của 'TASK-S4' đã được lưu — đang chờ người dùng chủ động bấm 'Chạy bước sửa'.",
+              server_boot_id: 'boot_wf',
+              seq_id: 3,
+            }),
+          };
+        }
+        if (parsed.action === 'streamlined_approve_continue') {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            json: async () => ({
+              ok: true,
+              message: 'Đã cấp quyền (6 tệp) và chạy tiếp bước (OP-FIX-1).',
+              server_boot_id: 'boot_wf',
+              seq_id: 4,
+              state: {
+                ...wfState,
+                seq_id: 4,
+                workflows: {
+                  ...wfState.workflows,
+                  original_steps: [
+                    wfState.workflows.original_steps[0],
+                    {
+                      ...wfState.workflows.original_steps[1],
+                      blocker_case: 'scope_saved_ready',
+                      status_label: 'Đã lưu phạm vi · 6 tệp',
+                      pending_permission_items: [],
+                      scope_expansion: {
+                        ...wfState.workflows.original_steps[1].scope_expansion,
+                        status: 'approved',
+                        can_run_repair_step: true,
+                        saved_paths: ['scripts/check-windows-package-resources.test.mjs'],
+                      },
+                    },
+                  ],
+                },
+              },
+            }),
+          };
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({
+          ok: true,
+          server_boot_id: 'boot_wf',
+          seq_id: 3,
+          up_to_date: false,
+          events: [],
+          state: wfState,
+        }),
+      };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    window.history.replaceState({}, '', '/?page=1');
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText(/Xem các bước ›/i)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText(/Xem các bước ›/i));
+
+    // Footer uses flex-wrap so buttons never overlap on narrow iPhone viewports
+    const footer = screen.getByTestId('step-footer-TASK-S4');
+    expect(footer.className).toContain('flex-wrap');
+
+    // Commit message uses multiline textarea instead of clipped single-line input
+    const commitInput = screen.getByPlaceholderText('Nội dung commit...');
+    expect(commitInput.tagName).toBe('TEXTAREA');
+
+    // Open PermissionChecklistSheet and tap primary approve button
+    fireEvent.click(screen.getByRole('button', { name: /Xem yêu cầu & Xử lý quyền \(1\)/i }));
+    expect(screen.getByText(/Yêu cầu quyền đang chờ/i)).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Cho phép & Chạy tiếp/i }));
+    });
+
+    // HG-06 error from older PC must NOT leave sheet stuck open, must NOT show raw HG-06 toast,
+    // and must auto-chain streamlined_approve_continue -> showing top toast cleanly above sheets
+    await waitFor(() => {
+      expect(screen.queryByText(/Yêu cầu quyền đang chờ/i)).not.toBeInTheDocument();
+      expect(calledActions.map((c) => c.action)).toContain('streamlined_approve_continue');
+    });
+
+    expect(screen.queryByText(/HG-06/)).not.toBeInTheDocument();
+    const topToast = screen.getByTestId('app-top-toast');
+    expect(topToast.parentElement?.className).toContain('top-0');
+    expect(topToast.parentElement?.className).toContain('z-[70]');
+
+    // Approved scope expansion card renders dedicated ready state + primary button instead of verification_failed
+    expect(screen.getByText(/Đã lưu phạm vi tệp bổ sung/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Chạy tiếp bước này/i })).toBeInTheDocument();
+  });
 });
