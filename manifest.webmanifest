@@ -1,0 +1,26 @@
+{
+  "name": "Bridge V2 Mobile",
+  "short_name": "Bridge V2",
+  "description": "Điều khiển, theo dõi quy trình, phê duyệt và nghiệm thu Bridge V2 trực tiếp trên iPhone (không cần SideStore).",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F7F8FA",
+  "theme_color": "#FFFFFF",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
