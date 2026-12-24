@@ -796,7 +796,7 @@ const StepFlowcard: React.FC<{
   const perms = step.pending_permission_items ?? [];
 
   return (
-    <div id={`step-${step.task_id}`} className="flex gap-2.5 items-stretch">
+    <div id={`step-${step.task_id}`} className="shrink-0 flex gap-2.5 items-stretch">
       <div className="flex flex-col items-center w-7 shrink-0">
         <div
           className="w-7 h-7 rounded-full flex items-center justify-center text-[11.5px] font-bold shrink-0"
@@ -956,8 +956,8 @@ const StepFlowcard: React.FC<{
                   step.step_analysis.status !== 'loading' &&
                   step.step_analysis.analysis_vi.length > 400 &&
                   !expandAnalysis
-                    ? 'relative max-h-[160px] overflow-hidden'
-                    : ''
+                    ? 'relative shrink-0 max-h-[160px] overflow-hidden'
+                    : 'shrink-0'
                 }`}
               >
                 {step.step_analysis.status === 'loading'
@@ -1619,7 +1619,7 @@ const TurnReportSheet: React.FC<{
           )}
         </div>
         {turn.has_report ? (
-          <div className={reportCollapsed ? 'relative max-h-[200px] overflow-hidden' : ''}>
+          <div className={reportCollapsed ? 'relative shrink-0 max-h-[200px] overflow-hidden' : 'shrink-0'}>
             <MarkdownView content={displayReport} onCopy={(t) => store.copyText(t)} />
             {reportCollapsed && (
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-white via-white/85 to-transparent" />

@@ -149,6 +149,12 @@ describe('Bridge V2 Mobile Web PWA 5-tab UI', () => {
       expect(screen.getByText(/PHAN_HOI_TU_PC_THANH_CONG_8899/i)).toBeInTheDocument();
     });
     expect(screen.getByText(/Xin chào Codex/i)).toBeInTheDocument();
+
+    // Regression guard: agent message card must have `shrink-0` and must NOT use `overflow-hidden`
+    // so iOS Safari/WebKit never squashes replies to a 2px border line inside `flex-col` scroll views.
+    const agentCard = screen.getByTestId('agent-message-card');
+    expect(agentCard.className).toContain('shrink-0');
+    expect(agentCard.className).not.toContain('overflow-hidden');
   });
 
   it('supports expanding truncated older messages via read_full_message and collapsing them back cleanly', async () => {

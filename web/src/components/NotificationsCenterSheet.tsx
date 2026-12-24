@@ -152,7 +152,7 @@ export const NotificationsCenterSheet: React.FC = () => {
                     store.markNotifRead(item.id);
                     setDetail(item);
                   }}
-                  className={`w-full text-left rounded-[14px] p-3 border flex items-start gap-2.5 transition-colors ${
+                  className={`shrink-0 w-full text-left rounded-[14px] p-3 border flex items-start gap-2.5 transition-colors ${
                     item.isRead ? 'bg-white border-[#E2E8F0]' : 'bg-[#EFF6FF]/60 border-[#BFDBFE]'
                   }`}
                 >

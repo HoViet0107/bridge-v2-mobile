@@ -36,6 +36,9 @@ body,
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
 }
+.scroll-ios > * {
+  flex-shrink: 0;
+}
 
 /* Hide scrollbars on horizontal filter/mode pills */
 .no-scrollbar::-webkit-scrollbar {

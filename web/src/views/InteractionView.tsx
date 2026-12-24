@@ -280,7 +280,7 @@ const ChannelRowCard: React.FC<{
     <button
       type="button"
       onClick={onClick}
-      className="w-full text-left bg-white border border-[#E2E8F0] rounded-[16px] p-3 flex items-start gap-3 active:bg-[#F8FAFC]"
+      className="shrink-0 w-full text-left bg-white border border-[#E2E8F0] rounded-[16px] p-3 flex items-start gap-3 active:bg-[#F8FAFC]"
     >
       <div className="relative shrink-0">
         <div className="w-11 h-11 rounded-full flex items-center justify-center" style={{ backgroundColor: bg }}>
@@ -475,7 +475,7 @@ const InteractionThreadView: React.FC<{
                   },
                 )
               }
-              className="self-center px-3 py-1.5 rounded-full bg-white border border-[#E2E8F0] text-[12px] font-semibold text-[#475569]"
+              className="shrink-0 self-center px-3 py-1.5 rounded-full bg-white border border-[#E2E8F0] text-[12px] font-semibold text-[#475569]"
             >
               {store.isActionBusy(`older_${isGroup ? 'group' : currentSlot!.slot_id}`)
                 ? 'Đang tải...'
@@ -821,9 +821,9 @@ const MessageBubble: React.FC<{
       isServerTruncated ? false : userExpanded !== null ? userExpanded : defaultYouExpanded;
 
     return (
-      <div className="flex flex-col items-end gap-1 pl-10">
+      <div className="shrink-0 flex flex-col items-end gap-1 pl-10">
         <div className="bg-[#2563EB] text-white rounded-[16px] px-3.5 py-2.5 text-[14px] whitespace-pre-wrap break-words leading-snug max-w-full">
-          <div className={!youExpanded ? 'relative max-h-[180px] overflow-hidden' : ''}>
+          <div className={!youExpanded ? 'relative shrink-0 max-h-[180px] overflow-hidden' : ''}>
             {fullYouText}
             {!youExpanded && (
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#2563EB] via-[#2563EB]/80 to-transparent" />
@@ -880,13 +880,14 @@ const MessageBubble: React.FC<{
 
   return (
     <div
-      className="flex rounded-[14px] overflow-hidden border"
+      data-testid="agent-message-card"
+      className="shrink-0 flex rounded-[14px] border"
       style={{
         backgroundColor: isError ? '#FEF2F2' : '#FFFFFF',
         borderColor: isError ? '#FECACA' : '#E2E8F0',
       }}
     >
-      <div className="w-[3.5px] shrink-0" style={{ backgroundColor: accent }} />
+      <div className="w-[3.5px] shrink-0 rounded-l-[13px]" style={{ backgroundColor: accent }} />
       <div className="flex-1 min-w-0 p-3 flex flex-col gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <div
@@ -924,7 +925,7 @@ const MessageBubble: React.FC<{
           </button>
         )}
 
-        <div className={!agentExpanded ? 'relative max-h-[240px] overflow-hidden' : ''}>
+        <div className={!agentExpanded ? 'relative shrink-0 max-h-[240px] overflow-hidden' : 'shrink-0'}>
           <MarkdownView content={display} onCopy={(t) => store.copyText(t)} />
           {!agentExpanded && (
             <div

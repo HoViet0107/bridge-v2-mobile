@@ -23,7 +23,7 @@ export const BridgeCard: React.FC<{
   border?: string;
 }> = ({ children, className = '', bg = '#FFFFFF', border = '#E2E8F0' }) => (
   <div
-    className={`rounded-[14px] p-3.5 flex flex-col gap-2.5 ${className}`}
+    className={`shrink-0 rounded-[14px] p-3.5 flex flex-col gap-2.5 ${className}`}
     style={{ backgroundColor: bg, border: `1px solid ${border}` }}
   >
     {children}
