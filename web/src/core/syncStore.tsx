@@ -273,6 +273,8 @@ export interface BridgeStoreContextValue {
   navigateToOrchestratorHistory: (slotId: string) => void;
   stepAttachmentAuthUrl: (att: MobileStepAttachmentDto) => string | null;
   fetchAttachmentBlob: (att: MobileStepAttachmentDto) => Promise<{ blob: Blob; url: string } | null>;
+  uploadChatImage: (blob: Blob, fileName: string, mimeType: string) => Promise<import('./types').MobileChatImageDto>;
+  fetchChatImageBlob: (img: import('./types').MobileChatImageDto) => Promise<{ blob: Blob; url: string } | null>;
 }
 
 const BridgeStoreContext = createContext<BridgeStoreContextValue | null>(null);
@@ -1527,6 +1529,81 @@ function humanizeCommandError(raw: string): string {
     [applyAuthHeaders, stepAttachmentAuthUrl],
   );
 
+  const uploadChatImage = useCallback(
+    async (
+      blob: Blob,
+      fileName: string,
+      mimeType: string,
+    ): Promise<import('./types').MobileChatImageDto> => {
+      const ep = endpointRef.current;
+      if (!ep) {
+        throw new Error('Chưa kết nối PC để tải ảnh lên.');
+      }
+      const url = `${httpBaseUrl(ep)}/api/v1/chat-image?name=${encodeURIComponent(fileName || 'image.jpg')}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          ...applyAuthHeaders(ep),
+          'Content-Type': mimeType || 'application/octet-stream',
+        },
+        body: blob,
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        image_id?: string;
+        file_name?: string;
+        mime_type?: string;
+        download_url?: string;
+        message?: string;
+      };
+      if (!res.ok || !json.ok || !json.image_id) {
+        throw new Error(json.message || `Tải ảnh thất bại (HTTP ${res.status}).`);
+      }
+      return {
+        image_id: json.image_id,
+        file_name: json.file_name || fileName || json.image_id,
+        mime_type: json.mime_type || mimeType || 'image/jpeg',
+        download_url: json.download_url || `/api/v1/chat-image?id=${json.image_id}`,
+      };
+    },
+    [applyAuthHeaders],
+  );
+
+  const fetchChatImageBlob = useCallback(
+    async (
+      img: import('./types').MobileChatImageDto,
+    ): Promise<{ blob: Blob; url: string } | null> => {
+      const ep = endpointRef.current;
+      if (!ep || !img.download_url) return null;
+      const sep = img.download_url.includes('?') ? '&' : '?';
+      const tkPart = ep.tunnelKey ? `&tk=${encodeURIComponent(ep.tunnelKey.trim())}` : '';
+      const fullUrl = `${httpBaseUrl(ep)}${img.download_url}${sep}token=${encodeURIComponent(ep.token)}${tkPart}`;
+      const cacheKey = `${httpBaseUrl(ep)}${img.download_url}`;
+      const hit = blobCacheRef.current.get(cacheKey);
+      if (hit) return hit;
+      try {
+        const res = await fetch(fullUrl, { headers: applyAuthHeaders(ep) });
+        if (!res.ok) return null;
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        if (blobCacheRef.current.size > 40) {
+          const firstKey = blobCacheRef.current.keys().next().value;
+          if (firstKey) {
+            const old = blobCacheRef.current.get(firstKey);
+            if (old) URL.revokeObjectURL(old.url);
+            blobCacheRef.current.delete(firstKey);
+          }
+        }
+        const entry = { blob, url };
+        blobCacheRef.current.set(cacheKey, entry);
+        return entry;
+      } catch {
+        return null;
+      }
+    },
+    [applyAuthHeaders],
+  );
+
   // URL Deep-Link Handler (ntfy lock-screen taps -> ?page=...&slot=...&task=...&plan=...&pair=...)
   useEffect(() => {
     const applyDeepLink = () => {
@@ -1776,6 +1853,8 @@ function humanizeCommandError(raw: string): string {
     navigateToOrchestratorHistory,
     stepAttachmentAuthUrl,
     fetchAttachmentBlob,
+    uploadChatImage,
+    fetchChatImageBlob,
   };
 
   return <BridgeStoreContext.Provider value={value}>{children}</BridgeStoreContext.Provider>;

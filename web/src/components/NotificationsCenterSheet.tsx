@@ -67,7 +67,7 @@ export const NotificationsCenterSheet: React.FC = () => {
                 <div className="text-[11.5px] text-[#64748B] mt-0.5">{formatShortTime(detail.createdAtMs)}</div>
               </div>
             </div>
-            <div className="text-[13.5px] text-[#334155] whitespace-pre-wrap leading-relaxed bg-[#F8FAFC] p-3 rounded-xl border border-[#E2E8F0]">
+            <div className="text-[13.5px] text-[#334155] whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed bg-[#F8FAFC] p-3 rounded-xl border border-[#E2E8F0]">
               {detail.body || 'Không có mô tả chi tiết bổ sung.'}
             </div>
             <div className="flex flex-wrap gap-1.5">

@@ -45,7 +45,7 @@ const AppShell: React.FC = () => {
   return (
     <div className="h-[100dvh] w-full max-w-[600px] mx-auto flex flex-col bg-[#F7F8FA] relative overflow-hidden shadow-sm">
       {/* Main Tab Body */}
-      <main className="flex-1 min-h-0 flex flex-col">
+      <main className="flex-1 min-h-0 min-w-0 w-full max-w-full overflow-x-hidden flex flex-col">
         {store.selectedTab === 0 && <InteractionView />}
         {store.selectedTab === 1 && <WorkflowsView />}
         {store.selectedTab === 2 && <AgentsView />}
@@ -104,9 +104,12 @@ const AppShell: React.FC = () => {
         </nav>
       )}
 
-      {/* Top Overlay Stack: In-App Notification Banner + Transient Action Toast (above BottomSheets, never covers bottom buttons) */}
+      {/* Top Overlay Stack: sits cleanly below the 52px sticky header so it never covers Quay lại / Dự án / Chuông */}
       {(store.activeBanner || store.toast) && (
-        <div className="fixed top-0 inset-x-0 z-[70] safe-pt pt-2.5 px-3 flex flex-col items-center gap-2 pointer-events-none">
+        <div
+          data-testid="app-top-overlay"
+          className="fixed top-[calc(var(--safe-top)+56px)] inset-x-0 z-[70] px-3 flex flex-col items-center gap-2 pointer-events-none"
+        >
           {store.activeBanner && (
             <div
               onClick={() => store.openBanner(store.activeBanner!)}

@@ -134,7 +134,7 @@ export const SettingsView: React.FC = () => {
             </span>
           </div>
         </div>
-        <div className="flex-1 overflow-y-auto scroll-ios p-3.5 flex flex-col gap-3.5">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden scroll-ios p-3.5 flex flex-col gap-3.5 min-w-0">
           <SettingsSubPage page={page} />
         </div>
       </div>
@@ -144,7 +144,7 @@ export const SettingsView: React.FC = () => {
   return (
     <div className="flex flex-col h-full bg-[#F7F8FA]">
       <AppRootHeaderBar />
-      <div className="flex-1 overflow-y-auto scroll-ios p-3.5 flex flex-col gap-3.5">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden scroll-ios p-3.5 flex flex-col gap-3.5 min-w-0">
         <div>
           <h1 className="text-[22px] font-bold text-[#0F172A]">Cài đặt</h1>
           <p className="text-[12.5px] text-[#475569]">Đồng bộ 1:1 với Bridge V2 PC · PWA không cần SideStore</p>
@@ -457,7 +457,7 @@ const SettingsSubPage: React.FC<{ page: SettingsPageId }> = ({ page }) => {
     return (
       <>
         <BridgeCard>
-          <div className="text-[14px] font-bold text-[#0F172A]">
+          <div className="text-[14px] font-bold text-[#0F172A] break-all [overflow-wrap:anywhere]">
             {ep ? `${isCf ? 'Cloudflare HTTPS' : 'Tailscale'}: ${displayEndpoint(ep)}` : 'Chưa ghép nối PC'}
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -686,7 +686,7 @@ const SettingsSubPage: React.FC<{ page: SettingsPageId }> = ({ page }) => {
           <span className="font-semibold text-[#0F172A]">Thư mục tài liệu</span>
           <code className="font-mono text-[12px] text-[#2563EB] font-bold">{cfg.bridge_docs_folder || '.bridge'}</code>
         </div>
-        <div className="flex items-center justify-between text-[13px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
           <span className="text-[#475569]">Trạng thái .gitignore:</span>
           <StatusPill text={cfg.gitignore_status_label || 'Chưa kiểm tra'} tone={cfg.gitignore_status_tone || 'gray'} showDot={false} />
         </div>

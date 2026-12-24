@@ -21,6 +21,8 @@ body,
   background-color: #f7f8fa;
   color: #0f172a;
   overflow: hidden;
+  overflow-x: hidden;
+  max-width: 100vw;
   -webkit-tap-highlight-color: transparent;
   -webkit-font-smoothing: antialiased;
   overscroll-behavior: none;
@@ -79,6 +81,18 @@ body,
   line-height: 1.5;
   color: #0f172a;
   word-break: break-word;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
+}
+.bridge-md p,
+.bridge-md li,
+.bridge-md h1,
+.bridge-md h2,
+.bridge-md h3,
+.bridge-md h4 {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .bridge-md p {
   margin: 0 0 0.55em 0;
@@ -123,6 +137,8 @@ body,
   border-radius: 0.3rem;
   border: 0;
   font-weight: 500;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .bridge-md pre {
   margin: 0.5em 0;
@@ -132,6 +148,7 @@ body,
   color: #0f172a;
   border: 1px solid #e2e8f0;
   overflow-x: auto;
+  max-width: 100%;
   -webkit-overflow-scrolling: touch;
 }
 .bridge-md pre code {

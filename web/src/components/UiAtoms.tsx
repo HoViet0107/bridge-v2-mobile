@@ -31,7 +31,7 @@ export const BridgeCard: React.FC<{
   border?: string;
 }> = ({ children, className = '', bg = '#FFFFFF', border = '#E2E8F0' }) => (
   <div
-    className={`shrink-0 rounded-[14px] p-3.5 flex flex-col gap-2.5 ${className}`}
+    className={`shrink-0 w-full max-w-full min-w-0 rounded-[14px] p-3.5 flex flex-col gap-2.5 ${className}`}
     style={{ backgroundColor: bg, border: `1px solid ${border}` }}
   >
     {children}
@@ -222,7 +222,7 @@ export const BottomSheet: React.FC<{
             </button>
           </div>
         </div>
-        <div className="overflow-y-auto scroll-ios p-3.5 flex flex-col gap-3 flex-1 bg-[#F8FAFC]">{children}</div>
+        <div className="overflow-y-auto overflow-x-hidden scroll-ios p-3.5 flex flex-col gap-3 flex-1 bg-[#F8FAFC] min-w-0">{children}</div>
         {footer && (
           <div className="px-4 pt-2.5 pb-3 bg-white border-t border-[#E2E8F0] safe-pb shrink-0">
             {footer}

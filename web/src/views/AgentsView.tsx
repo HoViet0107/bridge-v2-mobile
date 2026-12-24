@@ -57,7 +57,7 @@ export const AgentsView: React.FC = () => {
   return (
     <div className="flex flex-col h-full bg-[#F7F8FA]">
       <AppRootHeaderBar />
-      <div className="flex-1 overflow-y-auto scroll-ios p-3.5 flex flex-col gap-3.5">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden scroll-ios p-3.5 flex flex-col gap-3.5 min-w-0">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h1 className="text-[22px] font-bold text-[#0F172A]">Đặc vụ</h1>
@@ -140,7 +140,7 @@ export const AgentsView: React.FC = () => {
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                           <BusyButton
-                            title="Nhờ Codex phân xử"
+                            title={`Nhờ ${(store.state.settings?.coordinator_agent ?? 'codex').toLowerCase() === 'carbon' ? 'Carbon' : 'Codex'} phân xử`}
                             variant="primary"
                             isBusy={store.isActionBusy('res_codex')}
                             onClick={() =>
@@ -423,7 +423,7 @@ const AgentDetailScreen: React.FC<{ slotId: string; onBack: () => void }> = ({ s
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto scroll-ios p-3.5 flex flex-col gap-3.5">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden scroll-ios p-3.5 flex flex-col gap-3.5 min-w-0">
         <BridgeCard>
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -443,20 +443,20 @@ const AgentDetailScreen: React.FC<{ slotId: string; onBack: () => void }> = ({ s
           </div>
 
           {slot.current_assignment && (
-            <div className="p-2.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[12px]">
+            <div className="p-2.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[12px] break-words [overflow-wrap:anywhere]">
               <span className="font-bold text-[#2563EB]">Nhiệm vụ hiện tại: </span>
               <span className="text-[#0F172A]">{slot.current_assignment}</span>
             </div>
           )}
 
           {slot.runtime_capabilities_label && (
-            <div className="text-[11.5px] text-[#0F766E] bg-[#F0FDFA] p-2.5 rounded-xl border border-[#99F6E4]">
+            <div className="text-[11.5px] text-[#0F766E] bg-[#F0FDFA] p-2.5 rounded-xl border border-[#99F6E4] break-words [overflow-wrap:anywhere]">
               {slot.runtime_capabilities_label}
             </div>
           )}
 
           {slot.error && (
-            <div className="text-[12px] text-[#DC2626] bg-[#FEF2F2] p-2.5 rounded-xl border border-[#FECACA]">
+            <div className="text-[12px] text-[#DC2626] bg-[#FEF2F2] p-2.5 rounded-xl border border-[#FECACA] break-words [overflow-wrap:anywhere]">
               {slot.error}
             </div>
           )}

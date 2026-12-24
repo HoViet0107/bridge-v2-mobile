@@ -493,7 +493,7 @@ const ResponsiveTableBlock: React.FC<{
 
   if (headers.length === 2) {
     return (
-      <div className="shrink-0 rounded-xl border border-[#E2E8F0] bg-white overflow-hidden">
+      <div className="shrink-0 w-full max-w-full min-w-0 rounded-xl border border-[#E2E8F0] bg-white overflow-hidden">
         <div className="grid grid-cols-[minmax(92px,35%)_1fr] bg-[#F1F5F9] border-b border-[#E2E8F0]">
           {headers.map((h, idx) => (
             <div
@@ -526,7 +526,7 @@ const ResponsiveTableBlock: React.FC<{
   }
 
   return (
-    <div className="shrink-0 rounded-xl border border-[#E2E8F0] bg-white overflow-hidden">
+    <div className="shrink-0 w-full max-w-full min-w-0 rounded-xl border border-[#E2E8F0] bg-white overflow-hidden">
       <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#F1F5F9] border-b border-[#E2E8F0]">
         <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#475569]">
           <MoveHorizontal className="w-3.5 h-3.5 text-[#2563EB]" />
@@ -668,7 +668,7 @@ export const Style3BView: React.FC<{
   const calloutPalette = parsed.callout ? toneColors(parsed.callout.tone) : null;
 
   return (
-    <div className={`flex flex-col gap-2.5 text-[13.5px] leading-[1.52] text-[#0F172A] ${className}`}>
+    <div className={`w-full max-w-full min-w-0 flex flex-col gap-2.5 text-[13.5px] leading-[1.52] text-[#0F172A] break-words [overflow-wrap:anywhere] ${className}`}>
       {(parsed.verdictLabel || parsed.metrics.length > 0) && (
         <div className="flex flex-wrap items-center gap-1.5">
           {parsed.verdictLabel && <StatusPill text={parsed.verdictLabel} tone={parsed.verdictTone} />}
@@ -687,7 +687,7 @@ export const Style3BView: React.FC<{
         if (blk.kind === 'code') {
           const codeKey = `code:${idx}:${blk.code.length}`;
           return (
-            <div key={idx} className="shrink-0 rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] overflow-hidden">
+            <div key={idx} className="shrink-0 w-full max-w-full min-w-0 rounded-xl border border-[#E2E8F0] bg-[#F1F5F9] overflow-hidden">
               <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#E2E8F0]/65 border-b border-[#CBD5E1]/70">
                 <span className="text-[10.5px] font-mono font-bold text-[#334155]">{blk.lang}</span>
                 <button

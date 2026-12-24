@@ -578,7 +578,7 @@ describe('Bridge V2 Mobile Web PWA 5-tab UI', () => {
 
     expect(screen.queryByText(/HG-06/)).not.toBeInTheDocument();
     const topToast = screen.getByTestId('app-top-toast');
-    expect(topToast.parentElement?.className).toContain('top-0');
+    expect(topToast.parentElement?.className).toContain('top-[calc(var(--safe-top)+56px)]');
     expect(topToast.parentElement?.className).toContain('z-[70]');
 
     // Approved scope expansion card renders dedicated ready state + primary button instead of verification_failed
@@ -933,5 +933,197 @@ describe('Bridge V2 Mobile Web PWA 5-tab UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /Cài đặt/i }));
     expect(screen.getByText(/Đặc vụ Điều phối chính/i)).toBeInTheDocument();
     expect(screen.getAllByText(/04 · Carbon/i).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('guards mobile horizontal overflow and supports uploading up to 10 chat images', async () => {
+    localStorage.setItem(
+      'bridge_pwa_endpoint_v1',
+      JSON.stringify({
+        mode: 'tailscale',
+        scheme: 'http',
+        host: '127.0.0.1',
+        port: 47821,
+        token: 'tok-test',
+        deviceId: 'dev-test',
+        pcName: 'PC-Test',
+        ntfyServer: 'https://ntfy.sh',
+        ntfyTopic: 'topic-test',
+        serverBootId: 'boot_img',
+      }),
+    );
+
+    if (typeof URL.createObjectURL !== 'function') {
+      Object.defineProperty(URL, 'createObjectURL', {
+        writable: true,
+        value: vi.fn(() => 'blob:mock-preview'),
+      });
+    }
+    if (typeof URL.revokeObjectURL !== 'function') {
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        writable: true,
+        value: vi.fn(),
+      });
+    }
+
+    let uploadCount = 0;
+    const dispatched: Array<{ action: string; payload: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const u = String(url);
+        if (u.includes('/api/v1/chat-image') && (init?.method ?? 'GET').toUpperCase() === 'POST') {
+          uploadCount += 1;
+          const id = `img_20261224_180000_${String(uploadCount).padStart(8, '0')}.png`;
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            json: async () => ({
+              ok: true,
+              image_id: id,
+              file_name: `shot_${uploadCount}.png`,
+              mime_type: 'image/png',
+              download_url: `/api/v1/chat-image?id=${id}`,
+            }),
+          };
+        }
+        if (u.includes('/api/v1/chat-image')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-type': 'image/png' }),
+            blob: async () => new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' }),
+          };
+        }
+        if (u.includes('/api/v1/command')) {
+          const body = JSON.parse(String(init?.body || '{}'));
+          dispatched.push({ action: body.action, payload: body.payload });
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            json: async () => ({
+              ok: true,
+              message: 'ok',
+              server_boot_id: 'boot_img',
+              seq_id: 2,
+              data: {},
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({
+            ok: true,
+            server_boot_id: 'boot_img',
+            seq_id: 2,
+            up_to_date: false,
+            events: [],
+            state: {
+              server_boot_id: 'boot_img',
+              seq_id: 2,
+              domain_revisions: { chat: 2, workflow: 1 },
+              settings: { coordinator_agent: 'codex' },
+              group_messages: [
+                {
+                  id: 1,
+                  message_uid: 'u-with-img',
+                  translation_key: 'msg:codex:u-with-img',
+                  slot_id: 'codex',
+                  sender_kind: 'you',
+                  author: 'Bạn',
+                  model_badge: '',
+                  meta: 'IMAGES=img_20261224_180000_aaaaaaaa.png',
+                  body: 'Xem giúp tôi ảnh lỗi này',
+                  translated_vi: '',
+                  is_translating: false,
+                  translation_error: '',
+                  status: 'completed',
+                  status_text: '',
+                  streaming: false,
+                  created_at_ms: 1000,
+                  images: [
+                    {
+                      image_id: 'img_20261224_180000_aaaaaaaa.png',
+                      file_name: 'error.png',
+                      mime_type: 'image/png',
+                      download_url: '/api/v1/chat-image?id=img_20261224_180000_aaaaaaaa.png',
+                    },
+                  ],
+                },
+                {
+                  id: 2,
+                  message_uid: 'a-long-token',
+                  translation_key: 'msg:codex:a-long-token',
+                  slot_id: 'codex',
+                  sender_kind: 'agent',
+                  author: 'Codex',
+                  model_badge: 'gpt-5',
+                  meta: '',
+                  body: 'Đã nhận được ảnh và kiểm tra xong.',
+                  translated_vi: '',
+                  is_translating: false,
+                  translation_error: '',
+                  status: 'completed',
+                  status_text: '',
+                  streaming: false,
+                  created_at_ms: 2000,
+                },
+              ],
+              slots: [],
+            },
+          }),
+        };
+      }),
+    );
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText(/Kênh Chung — Codex/i)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText(/Kênh Chung — Codex/i));
+
+    // Layout overflow & iOS flex-height invariants
+    await waitFor(() => {
+      expect(screen.getByTestId('agent-message-card')).toBeInTheDocument();
+    });
+    const agentCard = screen.getByTestId('agent-message-card');
+    expect(agentCard.className).toContain('min-w-0');
+    expect(agentCard.className).not.toContain('overflow-hidden');
+    expect(agentCard.parentElement?.className).toContain('overflow-x-hidden');
+    expect(screen.getByTestId('header-coord-switch')).toHaveTextContent(/ĐP: Codex/i);
+    expect(screen.getByTestId('chat-message-images')).toBeInTheDocument();
+
+    // Selecting 12 images caps staged uploads at 10 and displays warning toast
+    const fileInput = screen.getByTestId('chat-image-input') as HTMLInputElement;
+    const files = Array.from({ length: 12 }, (_, idx) =>
+      new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], `shot_${idx + 1}.png`, {
+        type: 'image/png',
+      }),
+    );
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files } });
+    });
+    await waitFor(() => {
+      expect(uploadCount).toBe(10);
+      expect(screen.getByTestId('staged-image-strip')).toHaveTextContent('Đính kèm 10/10 ảnh');
+    });
+    expect(screen.getByTestId('app-top-toast')).toHaveTextContent(/Tối đa 10 ảnh/i);
+
+    // Send image-only message (empty textarea allowed when images are ready)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Gửi tin nhắn/i })).not.toBeDisabled();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Gửi tin nhắn/i }));
+    });
+    await waitFor(() => {
+      const sent = dispatched.find((d) => d.action === 'send_message');
+      expect(sent).toBeTruthy();
+      expect(Array.isArray(sent?.payload.image_ids)).toBe(true);
+      expect((sent?.payload.image_ids as string[]).length).toBe(10);
+    });
   });
 });

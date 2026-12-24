@@ -106,7 +106,7 @@ export const ArtifactsView: React.FC = () => {
   return (
     <div className="flex flex-col h-full bg-[#F7F8FA]">
       <AppRootHeaderBar />
-      <div className="flex-1 overflow-y-auto scroll-ios p-3.5 flex flex-col gap-3">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden scroll-ios p-3.5 flex flex-col gap-3 min-w-0">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h1 className="text-[22px] font-bold text-[#0F172A]">Thành phẩm</h1>
@@ -194,7 +194,7 @@ export const ArtifactsView: React.FC = () => {
                   className="tap-scale shrink-0 w-full text-left bg-white border border-[#E2E8F0] rounded-[14px] p-3 flex flex-col gap-1.5 active:bg-[#F8FAFC]"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <span className="text-[14px] font-bold text-[#0F172A] leading-snug">{art.title}</span>
+                    <span className="text-[14px] font-bold text-[#0F172A] leading-snug min-w-0 break-words [overflow-wrap:anywhere]">{art.title}</span>
                     <span
                       className="text-[10.5px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0"
                       style={{ color: vp.fg, backgroundColor: vp.bg, border: `1px solid ${vp.border}` }}
@@ -259,7 +259,7 @@ const ArtifactReaderDetail: React.FC<{
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto scroll-ios p-3.5 flex flex-col gap-3">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden scroll-ios p-3.5 flex flex-col gap-3 min-w-0">
         <BridgeCard>
           <div className="flex flex-wrap items-center gap-1.5">
             {artifact.producer_slot && <SlotIdentityChip slotId={artifact.producer_slot} compact />}

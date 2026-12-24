@@ -139,6 +139,13 @@ export interface MobilePlanCardDto {
   acceptance_scenario_vi?: string;
 }
 
+export interface MobileChatImageDto {
+  image_id: string;
+  file_name: string;
+  mime_type: string;
+  download_url: string;
+}
+
 export interface MobileChatMessageDto {
   id: number;
   message_uid: string;
@@ -176,6 +183,7 @@ export interface MobileChatMessageDto {
   report_verdict_tone?: string;
   body_truncated?: boolean;
   full_body_bytes?: number;
+  images?: MobileChatImageDto[];
 }
 
 export interface MobileSlotDto {

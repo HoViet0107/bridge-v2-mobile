@@ -126,7 +126,7 @@ export const WorkflowsView: React.FC = () => {
   return (
     <div className="flex flex-col h-full bg-[#F7F8FA]">
       <AppRootHeaderBar />
-      <div className="flex-1 overflow-y-auto scroll-ios p-3.5 flex flex-col gap-3.5">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden scroll-ios p-3.5 flex flex-col gap-3.5 min-w-0">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h1 className="text-[22px] font-bold text-[#0F172A]">Quy trình</h1>
@@ -360,7 +360,7 @@ const WorkflowDetailTimeline: React.FC<{ taskId: string; onBack: () => void }> =
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto scroll-ios p-3.5 flex flex-col gap-3.5">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden scroll-ios p-3.5 flex flex-col gap-3.5 min-w-0">
         {!store.isConnectedToPc && (
           <BridgeCard bg="#FEF3C7" border="#FDE68A">
             <div className="flex items-start gap-2.5">
@@ -2015,16 +2015,16 @@ const TurnReportSheet: React.FC<{
             <span className="text-[#64748B]">Đặc vụ thực hiện:</span>
             <SlotIdentityChip slotId={turn.slot_id} label={turn.slot_name} compact />
           </div>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[#64748B]">Thời gian:</span>
-            <span className="font-semibold text-[#0F172A] text-right">
+            <span className="font-semibold text-[#0F172A] text-right break-words">
               Thực thi: {turn.started_time_label || turn.time_label}
               {turn.ended_time_label ? ` · Kết quả: ${turn.ended_time_label}` : ''}
             </span>
           </div>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[#64748B]">Mã lượt:</span>
-            <span className="font-mono text-[11px] font-semibold text-[#334155]">
+            <span className="font-mono text-[11px] font-semibold text-[#334155] break-all">
               {turn.operation_id} · Lần chạy #{turn.attempt_index}
             </span>
           </div>
@@ -2258,7 +2258,7 @@ const FlowcardDetailSheet: React.FC<{
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             placeholder="Ví dụ: Vì sao bước này bị dừng?"
-            className="flex-1 rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-[13px] focus:outline-none focus:border-[#2563EB]"
+            className="flex-1 min-w-0 rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-[13px] focus:outline-none focus:border-[#2563EB]"
           />
           <BusyButton
             title="Hỏi"

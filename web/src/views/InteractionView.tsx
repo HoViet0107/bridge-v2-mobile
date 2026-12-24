@@ -14,6 +14,7 @@ import {
   FlaskConical,
   GitBranch,
   Globe,
+  ImagePlus,
   Lightbulb,
   Loader2,
   Lock,
@@ -21,10 +22,114 @@ import {
   Search,
   Sparkles,
   Square,
+  X,
 } from 'lucide-react';
 import { useBridgeStore } from '../core/syncStore';
 import { slotIdentity, toneColors } from '../core/theme';
-import type { MobileChatMessageDto, MobilePlanCardDto, MobileSlotDto } from '../core/types';
+import type {
+  MobileChatImageDto,
+  MobileChatMessageDto,
+  MobilePlanCardDto,
+  MobileSlotDto,
+} from '../core/types';
+
+const MAX_CHAT_IMAGES = 10;
+const MAX_CHAT_IMAGE_BYTES = 8 * 1024 * 1024;
+
+interface StagedChatImage {
+  localId: string;
+  fileName: string;
+  previewUrl: string;
+  uploading: boolean;
+  uploaded?: MobileChatImageDto;
+  error?: string;
+}
+
+async function prepareChatImageBlob(
+  file: File,
+): Promise<{ blob: Blob; fileName: string; mimeType: string; previewUrl: string }> {
+  const mime = (file.type || 'image/jpeg').toLowerCase();
+  const safeName = file.name || 'image.jpg';
+  const makePreview = (b: Blob) => {
+    try {
+      return URL.createObjectURL(b);
+    } catch {
+      return '';
+    }
+  };
+  if (
+    mime === 'image/gif' ||
+    (mime === 'image/png' && file.size <= 450 * 1024) ||
+    typeof document === 'undefined' ||
+    typeof Image === 'undefined'
+  ) {
+    if (file.size > MAX_CHAT_IMAGE_BYTES) {
+      throw new Error('Ảnh vượt quá dung lượng tối đa 8 MB.');
+    }
+    return { blob: file, fileName: safeName, mimeType: mime, previewUrl: makePreview(file) };
+  }
+  try {
+    const srcUrl = makePreview(file);
+    if (!srcUrl) {
+      return { blob: file, fileName: safeName, mimeType: mime, previewUrl: '' };
+    }
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('decode'));
+      el.src = srcUrl;
+    });
+    const maxEdge = 1600;
+    let w = img.naturalWidth || img.width;
+    let h = img.naturalHeight || img.height;
+    if (w <= maxEdge && h <= maxEdge && file.size <= 600 * 1024) {
+      return { blob: file, fileName: safeName, mimeType: mime, previewUrl: srcUrl };
+    }
+    const scale = Math.min(1, maxEdge / Math.max(w, h, 1));
+    w = Math.max(1, Math.round(w * scale));
+    h = Math.max(1, Math.round(h * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return { blob: file, fileName: safeName, mimeType: mime, previewUrl: srcUrl };
+    }
+    ctx.drawImage(img, 0, 0, w, h);
+    const outBlob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.84),
+    );
+    if (!outBlob) {
+      return { blob: file, fileName: safeName, mimeType: mime, previewUrl: srcUrl };
+    }
+    if (outBlob.size > MAX_CHAT_IMAGE_BYTES) {
+      try {
+        URL.revokeObjectURL(srcUrl);
+      } catch {
+        // ignore
+      }
+      throw new Error('Ảnh vượt quá dung lượng tối đa 8 MB sau khi nén.');
+    }
+    try {
+      URL.revokeObjectURL(srcUrl);
+    } catch {
+      // ignore
+    }
+    const jpgName = safeName.replace(/\.[a-z0-9]+$/i, '') + '.jpg';
+    return {
+      blob: outBlob,
+      fileName: jpgName,
+      mimeType: 'image/jpeg',
+      previewUrl: makePreview(outBlob),
+    };
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('8 MB')) throw err;
+    if (file.size > MAX_CHAT_IMAGE_BYTES) {
+      throw new Error('Ảnh vượt quá dung lượng tối đa 8 MB.');
+    }
+    return { blob: file, fileName: safeName, mimeType: mime, previewUrl: makePreview(file) };
+  }
+}
 import { AppRootHeaderBar } from '../components/HeaderBar';
 import { MarkdownView } from '../components/MarkdownView';
 import {
@@ -109,9 +214,9 @@ export const InteractionView: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-full bg-[#F7F8FA]">
+    <div className="flex flex-col h-full w-full max-w-full overflow-x-hidden bg-[#F7F8FA]">
       <AppRootHeaderBar />
-      <div className="flex-1 overflow-y-auto scroll-ios p-3.5 flex flex-col gap-3.5">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden scroll-ios p-3.5 flex flex-col gap-3.5 min-w-0">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h1 className="text-[22px] font-bold text-[#0F172A] leading-tight">Tương tác</h1>
@@ -350,9 +455,86 @@ const InteractionThreadView: React.FC<{
   };
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [activePlan, setActivePlan] = useState<{ plan: MobilePlanCardDto; msg: MobileChatMessageDto } | null>(null);
   const [showRawPlanMd, setShowRawPlanMd] = useState(false);
+  const [stagedImages, setStagedImages] = useState<StagedChatImage[]>([]);
+
+  const revokePreview = (url: string) => {
+    if (!url) return;
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleFilesSelected = async (files: File[]) => {
+    if (!files.length) return;
+    const imageFiles = files.filter(
+      (f) => !f.type || f.type.startsWith('image/'),
+    );
+    if (!imageFiles.length) return;
+    const remaining = Math.max(0, MAX_CHAT_IMAGES - stagedImages.length);
+    if (remaining === 0) {
+      store.showToast('Tối đa 10 ảnh cho mỗi tin nhắn.', 'amber');
+      return;
+    }
+    if (imageFiles.length > remaining) {
+      store.showToast('Tối đa 10 ảnh cho mỗi tin nhắn (chỉ thêm phần còn trống).', 'amber');
+    }
+    const batch = imageFiles.slice(0, remaining);
+    for (const file of batch) {
+      const localId = `loc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      let prepared: { blob: Blob; fileName: string; mimeType: string; previewUrl: string };
+      try {
+        prepared = await prepareChatImageBlob(file);
+      } catch (err) {
+        store.showToast(err instanceof Error ? err.message : 'Ảnh không hợp lệ.', 'red');
+        continue;
+      }
+      setStagedImages((prev) => [
+        ...prev,
+        {
+          localId,
+          fileName: prepared.fileName,
+          previewUrl: prepared.previewUrl,
+          uploading: true,
+        },
+      ]);
+      try {
+        const uploaded = await store.uploadChatImage(
+          prepared.blob,
+          prepared.fileName,
+          prepared.mimeType,
+        );
+        setStagedImages((prev) =>
+          prev.map((item) =>
+            item.localId === localId
+              ? { ...item, uploading: false, uploaded, error: undefined }
+              : item,
+          ),
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Tải ảnh thất bại.';
+        setStagedImages((prev) =>
+          prev.map((item) =>
+            item.localId === localId ? { ...item, uploading: false, error: msg } : item,
+          ),
+        );
+        store.showToast(msg, 'red');
+      }
+    }
+  };
+
+  const removeStagedImage = (localId: string) => {
+    setStagedImages((prev) => {
+      const hit = prev.find((x) => x.localId === localId);
+      if (hit) revokePreview(hit.previewUrl);
+      return prev.filter((x) => x.localId !== localId);
+    });
+  };
 
   const firstPendingPlan = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -395,10 +577,17 @@ const InteractionThreadView: React.FC<{
     el.style.height = `${Math.min(120, Math.max(40, el.scrollHeight))}px`;
   }, [draft]);
 
+  const readyImages = stagedImages.filter((x) => Boolean(x.uploaded) && !x.uploading && !x.error);
+  const anyUploading = stagedImages.some((x) => x.uploading);
+  const canSend = (draft.trim().length > 0 || readyImages.length > 0) && !anyUploading && Boolean(store.endpoint);
+
   const sendMessage = () => {
     const text = draft.trim();
-    if (!text || !store.endpoint) return;
+    const imageIds = readyImages.map((x) => x.uploaded!.image_id);
+    if ((!text && imageIds.length === 0) || anyUploading || !store.endpoint) return;
     store.setDraft(channelId, '');
+    stagedImages.forEach((x) => revokePreview(x.previewUrl));
+    setStagedImages([]);
     if (composerRef.current) composerRef.current.style.height = '40px';
     setAtBottom(true);
     void store.dispatchCommand('send_msg_codex', 'send_message', {
@@ -407,17 +596,18 @@ const InteractionThreadView: React.FC<{
       ask_plan: store.chatMode === 'plan',
       chat_mode: store.chatMode,
       survey_target: store.surveyTarget,
+      ...(imageIds.length > 0 ? { image_ids: imageIds } : {}),
     });
   };
 
   return (
-    <div className="flex flex-col h-full bg-[#F7F8FA]">
-      <div className="sticky top-0 z-20 bg-white border-b border-[#E2E8F0] safe-pt">
-        <div className="h-[52px] px-2 flex items-center gap-2">
+    <div className="flex flex-col h-full w-full max-w-full overflow-x-hidden bg-[#F7F8FA]">
+      <div className="sticky top-0 z-20 bg-white border-b border-[#E2E8F0] safe-pt shrink-0">
+        <div className="h-[52px] px-2 flex items-center gap-1.5 min-w-0">
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-0.5 px-1.5 h-10 text-[#2563EB] font-semibold text-[14.5px] shrink-0"
+            className="inline-flex items-center gap-0.5 px-1 h-10 text-[#2563EB] font-semibold text-[14px] shrink-0"
           >
             <ChevronLeft className="w-5 h-5" />
             <span>Quay lại</span>
@@ -425,23 +615,40 @@ const InteractionThreadView: React.FC<{
           <div className="min-w-0 flex-1 flex items-center gap-2">
             {!isGroup && <SlotIcon slotId={channelId} size="sm" />}
             <div className="min-w-0 flex-1">
-              <div className="text-[14.5px] font-bold text-[#0F172A] truncate leading-tight">
+              <div className="text-[14px] font-bold text-[#0F172A] truncate leading-tight">
                 {isGroup ? `Kênh Chung — ${coordName}` : `${identity.shortName} · Slot ${identity.slotNumber}`}
               </div>
-              <div className="text-[11px] text-[#475569] truncate">
+              <div className="text-[10.5px] text-[#475569] truncate">
                 {isGroup ? 'Nhóm phối hợp 8 Agent' : identity.roleLabel}
               </div>
             </div>
           </div>
-          {activeWf && (
+          {isGroup ? (
             <button
               type="button"
-              onClick={() => store.navigateToWorkflowStep(activeWf.task_id)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#2563EB] text-[11px] font-mono font-bold shrink-0"
+              data-testid="header-coord-switch"
+              onClick={() => switchCoordinator(isCarbonCoord ? 'codex' : 'carbon')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-[11px] font-bold whitespace-nowrap shrink-0 ${
+                isCarbonCoord
+                  ? 'bg-[#FFFBEB] text-[#B45309] border-[#F59E0B]'
+                  : 'bg-[#EFF6FF] text-[#2563EB] border-[#BFDBFE]'
+              }`}
+              title="Đổi Agent điều phối chính (Codex ⇄ Carbon)"
             >
-              <GitBranch className="w-3 h-3" />
-              {activeWf.task_id}
+              <span>ĐP: {coordName}</span>
+              <span className="text-[10px]">⇄</span>
             </button>
+          ) : (
+            activeWf && (
+              <button
+                type="button"
+                onClick={() => store.navigateToWorkflowStep(activeWf.task_id)}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#2563EB] text-[10.5px] font-mono font-bold shrink-0 max-w-[120px] truncate"
+              >
+                <GitBranch className="w-3 h-3 shrink-0" />
+                <span className="truncate">{activeWf.task_id}</span>
+              </button>
+            )
           )}
         </div>
       </div>
@@ -492,7 +699,7 @@ const InteractionThreadView: React.FC<{
             const el = e.currentTarget;
             setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 90);
           }}
-          className="h-full overflow-y-auto scroll-ios p-3 flex flex-col gap-3"
+          className="h-full w-full max-w-full overflow-y-auto overflow-x-hidden scroll-ios p-3 flex flex-col gap-3 min-w-0"
         >
           {(isGroup
             ? Boolean(store.state.group_history_has_more) ||
@@ -570,8 +777,8 @@ const InteractionThreadView: React.FC<{
           </button>
         </div>
       ) : (
-        <div className="bg-white border-t border-[#E2E8F0] pt-2 px-3 pb-2.5 flex flex-col gap-2 safe-pb">
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="bg-white border-t border-[#E2E8F0] pt-2 px-3 pb-2.5 flex flex-col gap-2 safe-pb w-full max-w-full min-w-0">
+          <div className="grid grid-cols-3 gap-1.5 w-full">
             {[
               { id: 'exchange' as const, label: 'Trao đổi' },
               { id: 'survey' as const, label: 'Khảo sát' },
@@ -587,7 +794,7 @@ const InteractionThreadView: React.FC<{
                     void store.dispatchCommand('survey_target', 'v31_set_survey_target', { survey_target: 'auto' }, { successToast: '' });
                   }
                 }}
-                className={`px-3 py-1.5 rounded-full text-[11.5px] font-bold border whitespace-nowrap ${
+                className={`min-w-0 px-1.5 py-1.5 rounded-full text-[11.5px] font-bold border whitespace-nowrap truncate text-center ${
                   store.chatMode === m.id
                     ? 'bg-[#2563EB] text-white border-[#2563EB]'
                     : 'bg-[#F1F5F9] text-[#0F172A] border-[#E2E8F0]'
@@ -596,29 +803,6 @@ const InteractionThreadView: React.FC<{
                 {m.label}
               </button>
             ))}
-            <span className="w-px h-4 bg-[#CBD5E1] shrink-0 mx-0.5" />
-            <button
-              type="button"
-              onClick={() => switchCoordinator('codex')}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap shrink-0 ${
-                !isCarbonCoord
-                  ? 'bg-[#EFF6FF] text-[#2563EB] border-[#2563EB]'
-                  : 'bg-[#F1F5F9] text-[#475569] border-[#E2E8F0]'
-              }`}
-            >
-              Codex
-            </button>
-            <button
-              type="button"
-              onClick={() => switchCoordinator('carbon')}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap shrink-0 ${
-                isCarbonCoord
-                  ? 'bg-[#EFF6FF] text-[#2563EB] border-[#2563EB]'
-                  : 'bg-[#F1F5F9] text-[#475569] border-[#E2E8F0]'
-              }`}
-            >
-              Carbon
-            </button>
           </div>
 
           {!isCarbonCoord && codexQuotaZero && (
@@ -648,39 +832,41 @@ const InteractionThreadView: React.FC<{
           )}
 
           {store.chatMode === 'survey' && (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-              <span className="text-[11px] font-semibold text-[#475569] shrink-0">Khảo sát bằng:</span>
-              {[
-                { id: 'auto' as const, label: 'Tự động' },
-                { id: 'hydrogen' as const, label: '02 · Hydrogen' },
-                { id: 'helium' as const, label: '06 · Helium' },
-              ].map((opt) => {
-                const online =
-                  opt.id === 'hydrogen'
-                    ? Boolean(store.state.slots.find((s) => s.slot_id === 'hydrogen')?.is_connected)
-                    : opt.id === 'helium'
-                    ? Boolean(store.state.slots.find((s) => s.slot_id === 'agent6')?.is_connected)
-                    : store.state.slots.some((s) => (s.slot_id === 'hydrogen' || s.slot_id === 'agent6') && s.is_connected);
-                const sel = store.surveyTarget === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      store.setSurveyTarget(opt.id);
-                      void store.dispatchCommand('survey_target', 'v31_set_survey_target', { survey_target: opt.id }, { successToast: '' });
-                    }}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap ${
-                      sel
-                        ? 'bg-[#ECFEFF] text-[#0E7490] border-[#0891B2]'
-                        : 'bg-[#F1F5F9] text-[#0F172A] border-[#E2E8F0]'
-                    }`}
-                  >
-                    <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: online ? '#16A34A' : '#94A3B8' }} />
-                    {opt.label}
-                  </button>
-                );
-              })}
+            <div className="flex items-center gap-1.5 w-full min-w-0">
+              <span className="text-[11px] font-semibold text-[#475569] shrink-0">Bằng:</span>
+              <div className="flex-1 min-w-0 grid grid-cols-3 gap-1">
+                {[
+                  { id: 'auto' as const, label: 'Tự động' },
+                  { id: 'hydrogen' as const, label: 'Hydrogen' },
+                  { id: 'helium' as const, label: 'Helium' },
+                ].map((opt) => {
+                  const online =
+                    opt.id === 'hydrogen'
+                      ? Boolean(store.state.slots.find((s) => s.slot_id === 'hydrogen')?.is_connected)
+                      : opt.id === 'helium'
+                      ? Boolean(store.state.slots.find((s) => s.slot_id === 'agent6')?.is_connected)
+                      : store.state.slots.some((s) => (s.slot_id === 'hydrogen' || s.slot_id === 'agent6') && s.is_connected);
+                  const sel = store.surveyTarget === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        store.setSurveyTarget(opt.id);
+                        void store.dispatchCommand('survey_target', 'v31_set_survey_target', { survey_target: opt.id }, { successToast: '' });
+                      }}
+                      className={`min-w-0 inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap truncate ${
+                        sel
+                          ? 'bg-[#ECFEFF] text-[#0E7490] border-[#0891B2]'
+                          : 'bg-[#F1F5F9] text-[#0F172A] border-[#E2E8F0]'
+                      }`}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: online ? '#16A34A' : '#94A3B8' }} />
+                      <span className="truncate">{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -707,11 +893,111 @@ const InteractionThreadView: React.FC<{
             </div>
           )}
 
-          <div className="flex items-end gap-2">
+          {stagedImages.length > 0 && (
+            <div data-testid="staged-image-strip" className="flex flex-col gap-1.5 w-full min-w-0">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-[#475569]">
+                <span>Đính kèm {stagedImages.length}/{MAX_CHAT_IMAGES} ảnh</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stagedImages.forEach((x) => revokePreview(x.previewUrl));
+                    setStagedImages([]);
+                  }}
+                  className="text-[#DC2626] font-bold"
+                >
+                  Xóa hết
+                </button>
+              </div>
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                {stagedImages.map((item) => (
+                  <div
+                    key={item.localId}
+                    className="relative w-14 h-14 rounded-xl border border-[#CBD5E1] bg-[#F1F5F9] shrink-0 overflow-hidden"
+                  >
+                    {item.previewUrl ? (
+                      <img
+                        src={item.previewUrl}
+                        alt={item.fileName}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-[9px] text-[#475569] px-1 text-center break-all">
+                        {item.fileName}
+                      </div>
+                    )}
+                    {item.uploading && (
+                      <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
+                        <Loader2 className="w-4 h-4 text-white animate-spin" />
+                      </div>
+                    )}
+                    {item.error && (
+                      <div className="absolute inset-0 bg-[#DC2626]/75 flex items-center justify-center text-[9px] font-bold text-white px-0.5 text-center">
+                        Lỗi
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={`Xóa ${item.fileName}`}
+                      onClick={() => removeStagedImage(item.localId)}
+                      className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/70 text-white flex items-center justify-center"
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-end gap-2 w-full min-w-0">
+            <input
+              ref={fileInputRef}
+              data-testid="chat-image-input"
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                const list = Array.from(e.target.files ?? []);
+                e.target.value = '';
+                void handleFilesSelected(list);
+              }}
+            />
+            <button
+              type="button"
+              data-testid="chat-attach-image-btn"
+              aria-label="Đính kèm ảnh (tối đa 10)"
+              disabled={!store.endpoint || stagedImages.length >= MAX_CHAT_IMAGES}
+              onClick={() => fileInputRef.current?.click()}
+              className={`relative w-10 h-10 rounded-full flex items-center justify-center shrink-0 border ${
+                stagedImages.length > 0
+                  ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#2563EB]'
+                  : 'bg-[#F1F5F9] border-[#E2E8F0] text-[#475569]'
+              } ${!store.endpoint || stagedImages.length >= MAX_CHAT_IMAGES ? 'opacity-50' : ''}`}
+            >
+              <ImagePlus className="w-4.5 h-4.5" />
+              {stagedImages.length > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#2563EB] text-white text-[9.5px] font-bold flex items-center justify-center">
+                  {stagedImages.length}
+                </span>
+              )}
+            </button>
             <textarea
               ref={composerRef}
               value={draft}
               onChange={(e) => store.setDraft(channelId, e.target.value)}
+              onPaste={(e) => {
+                const files: File[] = [];
+                for (const item of Array.from(e.clipboardData?.items ?? [])) {
+                  if (item.kind === 'file' && item.type.startsWith('image/')) {
+                    const f = item.getAsFile();
+                    if (f) files.push(f);
+                  }
+                }
+                if (files.length > 0) {
+                  void handleFilesSelected(files);
+                }
+              }}
               rows={1}
               placeholder={
                 store.chatMode === 'plan'
@@ -720,7 +1006,7 @@ const InteractionThreadView: React.FC<{
                   ? 'Nhập nội dung để Hydrogen / Helium khảo sát...'
                   : `Trao đổi với ${coordName}...`
               }
-              className="flex-1 max-h-[120px] min-h-[40px] rounded-[20px] bg-[#F1F5F9] border border-[#E2E8F0] px-3.5 py-2.5 text-[14px] leading-snug focus:outline-none focus:border-[#2563EB] resize-none"
+              className="flex-1 min-w-0 max-h-[120px] min-h-[40px] rounded-[20px] bg-[#F1F5F9] border border-[#E2E8F0] px-3.5 py-2.5 text-[14px] leading-snug focus:outline-none focus:border-[#2563EB] resize-none"
             />
             {isBusy ? (
               <button
@@ -738,10 +1024,10 @@ const InteractionThreadView: React.FC<{
               <button
                 type="button"
                 aria-label="Gửi tin nhắn"
-                disabled={!draft.trim() || !store.endpoint}
+                disabled={!canSend}
                 onClick={sendMessage}
                 className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 text-white ${
-                  draft.trim() && store.endpoint ? 'bg-[#2563EB]' : 'bg-[#94A3B8]'
+                  canSend ? 'bg-[#2563EB]' : 'bg-[#94A3B8]'
                 }`}
               >
                 <ArrowUp className="w-5 h-5" />
@@ -963,6 +1249,54 @@ const InteractionThreadView: React.FC<{
   );
 };
 
+const ChatMessageImageGrid: React.FC<{
+  images: MobileChatImageDto[];
+  onPreview: (url: string, name: string) => void;
+}> = ({ images, onPreview }) => {
+  const store = useBridgeStore();
+  const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let alive = true;
+    for (const img of images) {
+      if (blobUrls[img.image_id]) continue;
+      void store.fetchChatImageBlob(img).then((res) => {
+        if (alive && res?.url) {
+          setBlobUrls((prev) => ({ ...prev, [img.image_id]: res.url }));
+        }
+      });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [images, store, blobUrls]);
+
+  const colsClass =
+    images.length === 1 ? 'grid-cols-1 max-w-[240px]' : images.length === 2 ? 'grid-cols-2 max-w-[260px]' : 'grid-cols-3 max-w-[280px]';
+
+  return (
+    <div data-testid="chat-message-images" className={`grid ${colsClass} gap-1.5 w-full`}>
+      {images.map((img) => {
+        const url = blobUrls[img.image_id];
+        return (
+          <button
+            key={img.image_id}
+            type="button"
+            onClick={() => url && onPreview(url, img.file_name)}
+            className="relative aspect-square rounded-xl border border-[#CBD5E1] bg-[#F1F5F9] overflow-hidden flex items-center justify-center"
+          >
+            {url ? (
+              <img src={url} alt={img.file_name} className="w-full h-full object-cover" />
+            ) : (
+              <Loader2 className="w-4 h-4 text-[#64748B] animate-spin" />
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+};
+
 const MessageBubble: React.FC<{
   msg: MobileChatMessageDto;
   isGroup: boolean;
@@ -973,6 +1307,7 @@ const MessageBubble: React.FC<{
   const [showVi, setShowVi] = useState(false);
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
   const [showTechDetail, setShowTechDetail] = useState(false);
+  const [previewImg, setPreviewImg] = useState<{ url: string; name: string } | null>(null);
 
   const fullEntry = store.expandedMessages[msg.message_uid];
   const isServerTruncated = Boolean(msg.body_truncated) && !fullEntry;
@@ -993,8 +1328,11 @@ const MessageBubble: React.FC<{
       isServerTruncated ? false : userExpanded !== null ? userExpanded : defaultYouExpanded;
 
     return (
-      <div className="shrink-0 flex flex-col items-end gap-1 pl-10">
-        <div className="bg-[#2563EB] text-white rounded-[16px] px-3.5 py-2.5 text-[14px] whitespace-pre-wrap break-words leading-snug max-w-full">
+      <div className="shrink-0 w-full max-w-full min-w-0 flex flex-col items-end gap-1 pl-10">
+        {msg.images && msg.images.length > 0 && (
+          <ChatMessageImageGrid images={msg.images} onPreview={(url, name) => setPreviewImg({ url, name })} />
+        )}
+        <div className="bg-[#2563EB] text-white rounded-[16px] px-3.5 py-2.5 text-[14px] whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-snug max-w-full min-w-0">
           <div className={!youExpanded ? 'relative shrink-0 max-h-[180px] overflow-hidden' : ''}>
             {fullYouText}
             {!youExpanded && (
@@ -1025,6 +1363,19 @@ const MessageBubble: React.FC<{
           )}
         </div>
         <div className="text-[10.5px] text-[#64748B]">Bạn · {msg.sent_time_label || ''}</div>
+        <BottomSheet
+          open={Boolean(previewImg)}
+          title={previewImg?.name || 'Xem ảnh'}
+          onClose={() => setPreviewImg(null)}
+        >
+          {previewImg && (
+            <img
+              src={previewImg.url}
+              alt={previewImg.name}
+              className="w-full max-h-[72dvh] object-contain rounded-xl bg-white border border-[#E2E8F0]"
+            />
+          )}
+        </BottomSheet>
       </div>
     );
   }
@@ -1053,7 +1404,7 @@ const MessageBubble: React.FC<{
   return (
     <div
       data-testid="agent-message-card"
-      className="shrink-0 flex rounded-[14px] border"
+      className="shrink-0 w-full max-w-full min-w-0 flex rounded-[14px] border"
       style={{
         backgroundColor: isError ? '#FEF2F2' : '#FFFFFF',
         borderColor: isError ? '#FECACA' : '#E2E8F0',
@@ -1180,7 +1531,7 @@ const MessageBubble: React.FC<{
 
         {(!(msg.is_long_report || msg.report_summary_headline) || showTechDetail || msg.streaming) && (
           <>
-            <div className={!agentExpanded ? 'relative shrink-0 max-h-[240px] overflow-hidden' : 'shrink-0'}>
+            <div className={!agentExpanded ? 'relative shrink-0 w-full max-w-full min-w-0 max-h-[240px] overflow-hidden' : 'shrink-0 w-full max-w-full min-w-0 break-words [overflow-wrap:anywhere]'}>
               <MarkdownView content={display} onCopy={(t) => store.copyText(t)} />
               {!agentExpanded && (
                 <div
