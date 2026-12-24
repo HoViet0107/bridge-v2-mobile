@@ -584,5 +584,207 @@ describe('Bridge V2 Mobile Web PWA 5-tab UI', () => {
     // Approved scope expansion card renders dedicated ready state + primary button instead of verification_failed
     expect(screen.getByText(/Đã lưu phạm vi tệp bổ sung/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Chạy tiếp bước này/i })).toBeInTheDocument();
+
+    // PlanAdjustmentSheet allows empty-text auto-analysis submit and lists locked completed steps
+    fireEvent.click(screen.getAllByRole('button', { name: /^Điều chỉnh kế hoạch$/i })[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/Các bước đã đạt — khóa cứng 100%/i)).toBeInTheDocument();
+    });
+    const submitAdjustBtn = screen.getByRole('button', { name: /Nhờ Codex lập lộ trình điều chỉnh/i });
+    expect(submitAdjustBtn).not.toBeDisabled();
+    await act(async () => {
+      fireEvent.click(submitAdjustBtn);
+    });
+    await waitFor(() => {
+      expect(calledActions.map((c) => c.action)).toContain('streamlined_request_plan_adjustment');
+    });
+  });
+
+  it('renders Style 3B file reference drawer, wide table modal, and verdict callout cleanly', async () => {
+    localStorage.setItem(
+      'bridge_pwa_endpoint_v1',
+      JSON.stringify({
+        host: '127.0.0.1',
+        port: 47821,
+        token: 'tok-test',
+        deviceId: 'dev-test',
+        pcName: 'PC-Test',
+        ntfyServer: 'https://ntfy.sh',
+        ntfyTopic: '',
+        serverBootId: 'boot_3b',
+        mode: 'tailscale',
+        scheme: 'http',
+      }),
+    );
+
+    const style3bMarkdown = [
+      'VERDICT: FAIL — Cần cập nhật assertion cho preload test.',
+      'Đã kiểm tra 94/95 passed trong [index.test.ts](file:///C:/repo/src/preload/index.test.ts#L60).',
+      '',
+      '| Cột A | Cột B | Cột C |',
+      '| --- | --- | --- |',
+      '| a1 | b1 | c1 |',
+    ].join('\n');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async () => ({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({
+          ok: true,
+          server_boot_id: 'boot_3b',
+          seq_id: 2,
+          up_to_date: false,
+          events: [],
+          state: {
+            server_boot_id: 'boot_3b',
+            seq_id: 2,
+            domain_revisions: { chat: 1, workflow: 1 },
+            group_messages: [
+              {
+                id: 1,
+                message_uid: 'm-3b',
+                translation_key: 'msg:carbon:m-3b',
+                slot_id: 'carbon',
+                sender_kind: 'agent',
+                author: 'Carbon',
+                model_badge: 'gemini-3.1-pro',
+                meta: '',
+                body: style3bMarkdown,
+                translated_vi: '',
+                is_translating: false,
+                translation_error: '',
+                status: 'completed',
+                status_text: '',
+                streaming: false,
+                created_at_ms: 1000,
+              },
+            ],
+            slots: [],
+          },
+        }),
+      })),
+    );
+
+    render(<App />);
+    fireEvent.click(screen.getByText(/Kênh Chung/i));
+
+    await waitFor(() => {
+      expect(screen.getByText(/VERDICT: FAIL/i)).toBeInTheDocument();
+    });
+    expect(screen.getAllByText(/94\/95 passed/i).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/Tệp dẫn chiếu trong nội dung \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Yêu cầu từ FAIL:/i)).toBeInTheDocument();
+    expect(screen.getByText(/L60/i)).toBeInTheDocument();
+
+    // Tap referenced file row -> inline drawer shows Copy Path and Preview File actions
+    fireEvent.click(screen.getByRole('button', { name: /index\.test\.ts.*L60/i }));
+    expect(screen.getByRole('button', { name: /Chép đường dẫn/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Xem tệp/i })).toBeInTheDocument();
+
+    // 3+ column GFM table offers Expand modal button
+    fireEvent.click(screen.getByRole('button', { name: /Mở rộng/i }));
+    expect(screen.getByText(/Bảng chi tiết \(3 cột · 1 dòng\)/i)).toBeInTheDocument();
+  });
+
+  it('supports Artifacts validity filters + Style 3B reader and Settings grouped sub-screens', async () => {
+    localStorage.setItem(
+      'bridge_pwa_endpoint_v1',
+      JSON.stringify({
+        host: '127.0.0.1',
+        port: 47821,
+        token: 'tok-test',
+        deviceId: 'dev-test',
+        pcName: 'PC-Test',
+        ntfyServer: 'https://ntfy.sh',
+        ntfyTopic: '',
+        serverBootId: 'boot_as',
+        mode: 'tailscale',
+        scheme: 'http',
+      }),
+    );
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url.includes('/api/v1/command') && init?.body) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            json: async () => ({
+              ok: true,
+              server_boot_id: 'boot_as',
+              seq_id: 2,
+              artifact_content_md: 'VERDICT: PASS — Đã xác minh đầy đủ.\n\nXem [app.ts](file:///C:/repo/src/app.ts#L12).',
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({
+            ok: true,
+            server_boot_id: 'boot_as',
+            seq_id: 2,
+            up_to_date: false,
+            events: [],
+            state: {
+              server_boot_id: 'boot_as',
+              seq_id: 2,
+              domain_revisions: { artifacts: 1 },
+              artifacts: [
+                {
+                  artifact_id: 'art-1',
+                  project_id: 'p1',
+                  task_id: 'TASK-101',
+                  operation_id: 'OP-1',
+                  category: 'verification',
+                  artifact_type: 'verification_report',
+                  title: 'Báo cáo kiểm chứng Carbon',
+                  producer_slot: 'carbon',
+                  validity_status: 'valid',
+                  location_ref: '.bridge/verify.md',
+                  summary_md: 'Đạt kiểm chứng.',
+                  updated_at: '24/12 10:00',
+                },
+              ],
+              budgets: [
+                { key: 'fix', label: 'Sửa lỗi Neon', used: 1, limit: 5, default_limit: 5, can_reset_used: true },
+              ],
+              slots: [],
+            },
+          }),
+        };
+      }),
+    );
+
+    render(<App />);
+
+    // Open Artifacts tab, filter valid, open full-screen reader (hides bottom nav)
+    fireEvent.click(screen.getByRole('button', { name: /Thành phẩm/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Báo cáo kiểm chứng Carbon/i)).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: /^Hợp lệ$/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/Báo cáo kiểm chứng Carbon/i));
+    await waitFor(() => {
+      expect(screen.getByText(/Bằng chứng kiểm chứng độc lập \(Carbon\)/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Quay lại/i }));
+    expect(screen.getByRole('navigation')).toBeInTheDocument();
+
+    // Open Settings tab, drill into Budgets sub-screen (hides bottom nav), then return
+    fireEvent.click(screen.getByRole('button', { name: /Cài đặt/i }));
+    expect(screen.getByText(/7\. Thực thi & Ngân sách/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/7\. Thực thi & Ngân sách/i));
+    expect(screen.getByText(/Sửa lỗi Neon/i)).toBeInTheDocument();
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Cài đặt$/i }));
+    expect(screen.getByRole('navigation')).toBeInTheDocument();
   });
 });

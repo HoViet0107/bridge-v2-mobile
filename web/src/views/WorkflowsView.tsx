@@ -8,9 +8,11 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
+  Copy,
   Download,
   EyeOff,
   FileAudio,
+  FileCode2,
   FileImage,
   FileText,
   FileVideo,
@@ -25,7 +27,6 @@ import {
   QrCode,
   RefreshCw,
   RotateCcw,
-  Search,
   Share2,
   ShieldCheck,
   SlidersHorizontal,
@@ -33,7 +34,6 @@ import {
   Square,
   Wand2,
   WifiOff,
-  X,
   XCircle,
 } from 'lucide-react';
 import { useBridgeStore } from '../core/syncStore';
@@ -47,7 +47,15 @@ import type {
 } from '../core/types';
 import { AppRootHeaderBar } from '../components/HeaderBar';
 import { MarkdownView } from '../components/MarkdownView';
-import { BottomSheet, BridgeCard, BusyButton, EmptyStateCard, StatusPill } from '../components/UiAtoms';
+import {
+  BottomSheet,
+  BridgeCard,
+  BusyButton,
+  EmptyStateCard,
+  SearchInputBar,
+  SlotIdentityChip,
+  StatusPill,
+} from '../components/UiAtoms';
 
 type FilterKey = 'all' | 'blocked' | 'running' | 'done';
 
@@ -129,20 +137,11 @@ export const WorkflowsView: React.FC = () => {
           )}
         </div>
 
-        <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white border border-[#E2E8F0]">
-          <Search className="w-4 h-4 text-[#64748B] shrink-0" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tìm mã TASK, tiêu đề hoặc đường dẫn tệp..."
-            className="flex-1 text-[13.5px] bg-transparent focus:outline-none"
-          />
-          {search && (
-            <button type="button" onClick={() => setSearch('')}>
-              <X className="w-4 h-4 text-[#64748B]" />
-            </button>
-          )}
-        </div>
+        <SearchInputBar
+          value={search}
+          onChange={setSearch}
+          placeholder="Tìm mã TASK, tiêu đề hoặc đường dẫn tệp..."
+        />
 
         <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
           {[
@@ -595,6 +594,11 @@ const WorkflowDetailTimeline: React.FC<{ taskId: string; onBack: () => void }> =
         <FlowcardDetailSheet
           step={detailStep}
           onClose={() => setDetailStep(null)}
+          onOpenPermissions={() => {
+            const target = detailStep;
+            setDetailStep(null);
+            setPermStep(target);
+          }}
           onOpenTurn={(t) => {
             setDetailStep(null);
             setTurnSel({ step: detailStep, turn: t });
@@ -661,7 +665,7 @@ const WorkflowAcceptanceCard: React.FC<{ acc: MobileWorkflowAcceptanceDto }> = (
       {acc.acceptance_mode === 'dev_video' && acc.video_options.length > 0 && (
         <div className="flex flex-col gap-1.5">
           <div className="text-[11.5px] font-bold text-[#0F172A]">Chọn video mẫu (~1 phút):</div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-col gap-1.5">
             {acc.video_options.map((v) => {
               const sel = acc.selected_video_id === v.video_id;
               return (
@@ -677,13 +681,27 @@ const WorkflowAcceptanceCard: React.FC<{ acc: MobileWorkflowAcceptanceDto }> = (
                       { successToast: '' },
                     )
                   }
-                  className={`px-3 py-1.5 rounded-full text-[11.5px] font-bold border ${
+                  className={`tap-scale w-full text-left px-3 py-2.5 rounded-xl border flex items-start gap-2.5 ${
                     sel
-                      ? 'bg-[#2563EB] text-white border-[#2563EB]'
-                      : 'bg-white text-[#0F172A] border-[#CBD5E1]'
+                      ? 'bg-white border-[#2563EB] shadow-sm'
+                      : 'bg-white/75 border-[#CBD5E1]'
                   }`}
                 >
-                  {v.label}
+                  <span
+                    className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 mt-0.5 ${
+                      sel ? 'border-[#2563EB]' : 'border-[#94A3B8]'
+                    }`}
+                  >
+                    {sel && <span className="w-2 h-2 rounded-full bg-[#2563EB]" />}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[12px] font-bold text-[#0F172A] break-words leading-snug">
+                      {v.label}
+                    </div>
+                    {v.path_hint && (
+                      <div className="text-[10.5px] font-mono text-[#64748B] truncate mt-0.5">{v.path_hint}</div>
+                    )}
+                  </div>
                 </button>
               );
             })}
@@ -702,17 +720,33 @@ const WorkflowAcceptanceCard: React.FC<{ acc: MobileWorkflowAcceptanceDto }> = (
       )}
 
       {acc.report_markdown && (
-        <div>
-          <button
-            type="button"
-            onClick={() => setShowReport((v) => !v)}
-            className="text-[12px] font-bold text-[#2563EB] inline-flex items-center gap-1"
-          >
-            {showReport ? 'Ẩn báo cáo kiểm thử' : 'Xem toàn bộ báo cáo kiểm thử'}
-            {showReport ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          </button>
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setShowReport((v) => !v)}
+              className="text-[12px] font-bold text-[#2563EB] inline-flex items-center gap-1"
+            >
+              {showReport ? 'Ẩn báo cáo kiểm thử thật' : 'Xem báo cáo kiểm thử thật'}
+              {showReport ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                store.copyText(acc.report_markdown, 'Đã chép báo cáo nghiệm thu.', `acc_cp_${acc.root_task_id}`)
+              }
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-[#CBD5E1] text-[11px] font-bold text-[#0F172A]"
+            >
+              {store.copiedKey === `acc_cp_${acc.root_task_id}` ? (
+                <Check className="w-3 h-3 text-[#16A34A]" />
+              ) : (
+                <Copy className="w-3 h-3 text-[#475569]" />
+              )}
+              {store.copiedKey === `acc_cp_${acc.root_task_id}` ? 'Đã chép' : 'Chép'}
+            </button>
+          </div>
           {showReport && (
-            <div className="mt-2 p-3 rounded-xl bg-white border border-[#E2E8F0]">
+            <div className="p-3 rounded-xl bg-white border border-[#E2E8F0]">
               <MarkdownView content={acc.report_markdown} onCopy={(t) => store.copyText(t)} />
             </div>
           )}
@@ -722,7 +756,11 @@ const WorkflowAcceptanceCard: React.FC<{ acc: MobileWorkflowAcceptanceDto }> = (
       {!acc.user_accepted && (
         <div className="flex flex-col gap-2">
           <BusyButton
-            title={acc.status === 'passed' || acc.status === 'failed' ? 'Chạy lại kiểm thử với Carbon' : 'Chạy nghiệm thu / Kiểm thử (Carbon)'}
+            title={
+              acc.status === 'passed' || acc.status === 'failed'
+                ? 'Chạy lại kiểm thử với Carbon'
+                : 'Chạy nghiệm thu / Kiểm thử (Carbon)'
+            }
             busyTitle="Carbon đang kiểm thử..."
             icon={<Play className="w-4 h-4" />}
             variant="primary"
@@ -741,23 +779,21 @@ const WorkflowAcceptanceCard: React.FC<{ acc: MobileWorkflowAcceptanceDto }> = (
               )
             }
           />
-          {acc.status === 'passed' && (
-            <BusyButton
-              title="Xác nhận Nghiệm thu Hoàn tất"
-              icon={<CheckCircle2 className="w-4 h-4" />}
-              variant="emerald"
-              isBusy={busyConfirm}
-              disabled={!store.isConnectedToPc}
-              fullWidth
-              onClick={() =>
-                void store.dispatchCommand(
-                  `acc_ok_${acc.root_task_id}`,
-                  'streamlined_confirm_workflow_acceptance',
-                  { task_id: acc.root_task_id },
-                )
-              }
-            />
-          )}
+          <BusyButton
+            title="Xác nhận Nghiệm thu quy trình"
+            icon={<CheckCircle2 className="w-4 h-4" />}
+            variant={acc.status === 'passed' || acc.acceptance_mode === 'no_dev' ? 'emerald' : 'outline'}
+            isBusy={busyConfirm}
+            disabled={!store.isConnectedToPc || busyRun}
+            fullWidth
+            onClick={() =>
+              void store.dispatchCommand(
+                `acc_ok_${acc.root_task_id}`,
+                'streamlined_confirm_workflow_acceptance',
+                { task_id: acc.root_task_id },
+              )
+            }
+          />
         </div>
       )}
     </BridgeCard>
@@ -1288,124 +1324,159 @@ const StepFlowcard: React.FC<{
             <div className="p-2.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex flex-col gap-2">
               <div className="text-[12px] font-bold text-[#0F172A] flex items-center gap-1.5">
                 <Paperclip className="w-3.5 h-3.5 text-[#2563EB]" />
-                Kết quả & Tệp đính kèm ({step.attachments.length})
+                Kết quả chạy thử &amp; Tệp từ Carbon ({step.attachments.length})
               </div>
               {step.attachments.map((att, i) => (
-                <button
+                <StepAttachmentRow
                   key={att.attachment_id || `${att.file_name}-${i}`}
-                  type="button"
-                  onClick={() => onPreviewAtt(att)}
-                  className="flex items-center gap-2.5 p-2 rounded-xl bg-white border border-[#E2E8F0] text-left active:bg-[#F1F5F9]"
-                >
-                  {att.media_kind === 'image' ? (
-                    <FileImage className="w-4 h-4 text-[#2563EB] shrink-0" />
-                  ) : att.media_kind === 'audio' ? (
-                    <FileAudio className="w-4 h-4 text-[#7C3AED] shrink-0" />
-                  ) : att.media_kind === 'video' ? (
-                    <FileVideo className="w-4 h-4 text-[#D97706] shrink-0" />
-                  ) : (
-                    <FileText className="w-4 h-4 text-[#475569] shrink-0" />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[12px] font-semibold text-[#0F172A] truncate">{att.file_name}</div>
-                    <div className="text-[10.5px] text-[#64748B]">{att.size_label || att.mime_type}</div>
-                  </div>
-                  <span className="text-[11px] font-bold text-[#2563EB] shrink-0">Mở ›</span>
-                </button>
+                  att={att}
+                  onPreview={() => onPreviewAtt(att)}
+                />
               ))}
             </div>
           )}
 
           {/* Luna Commit & .gitignore Card */}
-          {step.commit_suggestion && (
-            <div className="p-2.5 rounded-xl bg-[#F8FAFC] border border-[#BFDBFE] flex flex-col gap-2">
-              {step.commit_suggestion.committed_hash ? (
-                <div className="text-[12px] font-bold text-[#16A34A] flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4" />
-                  Đã lưu code cục bộ: <code className="font-mono">{step.commit_suggestion.committed_hash.slice(0, 8)}</code>
-                </div>
-              ) : (
-                <>
-                  <div className="text-[12px] font-bold text-[#0F172A]">
-                    {step.commit_suggestion.excluded_junk_count > 0 && step.commit_suggestion.designated_files.length === 0
-                      ? `Phát hiện ${step.commit_suggestion.excluded_junk_count} mục rác build/cache`
-                      : `Gợi ý lưu code · ${step.commit_suggestion.scope_label || step.task_id}`}
+          {step.commit_suggestion && (() => {
+            const cs = step.commit_suggestion;
+            const hasJunk = cs.excluded_junk_count > 0 || (cs.suggested_ignore_rules?.length ?? 0) > 0;
+            const hasError = Boolean(cs.commit_error);
+            const alreadyStaged = new Set(cs.already_staged_files ?? []);
+            const deletedFiles = new Set(cs.deleted_files ?? []);
+            return (
+              <div
+                className="p-3 rounded-xl border flex flex-col gap-2"
+                style={{
+                  backgroundColor: cs.committed_hash ? '#F0FDF4' : hasError ? '#FEF2F2' : '#EFF6FF',
+                  borderColor: cs.committed_hash ? '#BBF7D0' : hasError ? '#FECACA' : '#BFDBFE',
+                }}
+              >
+                {cs.committed_hash ? (
+                  <div className="text-[12px] font-bold text-[#16A34A] flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>
+                      Đã lưu code cục bộ: <code className="font-mono">{cs.committed_hash.slice(0, 8)}</code>
+                    </span>
                   </div>
-                  {step.commit_suggestion.commit_error && (
-                    <div className="text-[11.5px] text-[#DC2626] bg-[#FEF2F2] p-2 rounded-lg border border-[#FECACA]">
-                      {step.commit_suggestion.commit_error}
-                    </div>
-                  )}
-                  {step.commit_suggestion.designated_files.length > 0 && (
-                    <>
-                      <div className="flex flex-col gap-0.5 text-[11px] font-mono text-[#334155]">
-                        {step.commit_suggestion.designated_files.slice(0, 5).map((f) => (
-                          <span key={f} className="break-words [overflow-wrap:anywhere] leading-snug">• {f}</span>
-                        ))}
-                        {step.commit_suggestion.designated_files.length > 5 && (
-                          <span className="text-[#64748B]">
-                            + {step.commit_suggestion.designated_files.length - 5} tệp khác
-                          </span>
-                        )}
+                ) : (
+                  <>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-[12.5px] font-bold text-[#1E3A8A] leading-snug min-w-0 flex-1">
+                        {hasJunk && cs.designated_files.length === 0
+                          ? `Phát hiện ${cs.excluded_junk_count} mục rác build/cache chưa vào .gitignore`
+                          : `Gợi ý lưu code · ${cs.scope_label || step.task_id}`}
                       </div>
-                      <textarea
-                        rows={2}
-                        value={commitMsg}
-                        onChange={(e) => setCommitMsg(e.target.value)}
-                        placeholder="Nội dung commit..."
-                        className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[12px] leading-snug bg-white resize-none focus:outline-none focus:border-[#2563EB]"
-                      />
-                    </>
-                  )}
-                  <div className="flex flex-col gap-2">
-                    {step.commit_suggestion.designated_files.length > 0 && (
-                      <BusyButton
-                        title="Lưu code (Luna Commit)"
-                        icon={<CheckCircle2 className="w-4 h-4" />}
-                        variant="emerald"
-                        isBusy={store.isActionBusy(`sl_cmt_${step.task_id}`)}
-                        disabled={!store.isConnectedToPc || !step.commit_suggestion.luna_available}
-                        fullWidth
-                        onClick={() =>
-                          void store.dispatchCommand(`sl_cmt_${step.task_id}`, 'streamlined_luna_commit', {
-                            task_id: step.task_id,
-                            commit_message: commitMsg.trim(),
-                          })
-                        }
-                      />
+                      {!cs.luna_available && (
+                        <StatusPill text="Luna tạm nghỉ" tone="amber" showDot={false} className="shrink-0" />
+                      )}
+                    </div>
+
+                    {hasError && (
+                      <div className="text-[11.5px] text-[#DC2626] bg-white p-2.5 rounded-lg border border-[#FECACA] flex flex-col gap-1.5">
+                        <div className="break-words leading-snug">{cs.commit_error}</div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            store.copyText(cs.commit_error, 'Đã chép nội dung lỗi commit.', `cmt_err_${step.task_id}`)
+                          }
+                          className="self-start inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FEF2F2] border border-[#FECACA] text-[10.5px] font-bold text-[#DC2626]"
+                        >
+                          <Copy className="w-3 h-3" />
+                          {store.copiedKey === `cmt_err_${step.task_id}` ? 'Đã chép' : 'Chép lỗi'}
+                        </button>
+                      </div>
                     )}
-                    {step.commit_suggestion.excluded_junk_count > 0 && (
+
+                    {hasJunk && (
+                      <div className="p-2.5 rounded-xl bg-[#FEF3C7]/85 border border-[#FDE68A] flex flex-col gap-2">
+                        <div className="text-[11.5px] text-[#92400E] leading-snug">
+                          Đã tự loại trừ <b>{cs.excluded_junk_count || cs.suggested_ignore_rules.length}</b> tệp rác build/cache khỏi commit để giữ kho Git sạch sẽ.
+                        </div>
+                        <BusyButton
+                          title="Đưa rác build/cache vào .gitignore"
+                          icon={<EyeOff className="w-4 h-4" />}
+                          variant="amber"
+                          isBusy={store.isActionBusy(`sl_gi_${step.task_id}`)}
+                          disabled={!store.isConnectedToPc}
+                          fullWidth
+                          onClick={() =>
+                            void store.dispatchCommand(`sl_gi_${step.task_id}`, 'streamlined_apply_gitignore', {
+                              task_id: step.task_id,
+                            })
+                          }
+                        />
+                      </div>
+                    )}
+
+                    {cs.designated_files.length > 0 && (
+                      <>
+                        <div className="flex flex-col gap-1 text-[11px] font-mono text-[#334155]">
+                          {cs.designated_files.slice(0, 6).map((f) => (
+                            <div key={f} className="break-words [overflow-wrap:anywhere] leading-snug">
+                              • {f}
+                              {alreadyStaged.has(f) && (
+                                <span className="ml-1.5 font-sans text-[10px] font-bold text-[#15803D]">
+                                  (đã sẵn trong staged)
+                                </span>
+                              )}
+                              {deletedFiles.has(f) && (
+                                <span className="ml-1.5 font-sans text-[10px] font-bold text-[#D97706]">
+                                  (xóa tệp · .bridge/trash)
+                                </span>
+                              )}
+                            </div>
+                          ))}
+                          {cs.designated_files.length > 6 && (
+                            <span className="text-[#64748B] font-sans">
+                              + {cs.designated_files.length - 6} tệp chỉ định khác
+                            </span>
+                          )}
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={commitMsg}
+                          onChange={(e) => setCommitMsg(e.target.value)}
+                          placeholder="Nội dung commit..."
+                          className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[12px] leading-snug bg-white resize-none focus:outline-none focus:border-[#2563EB]"
+                        />
+                      </>
+                    )}
+
+                    <div className="flex items-center gap-2">
+                      {cs.designated_files.length > 0 && (
+                        <BusyButton
+                          title="Lưu code (Luna Commit)"
+                          icon={<CheckCircle2 className="w-4 h-4" />}
+                          variant="emerald"
+                          isBusy={store.isActionBusy(`sl_cmt_${step.task_id}`)}
+                          disabled={!store.isConnectedToPc || !cs.luna_available}
+                          className="flex-1"
+                          onClick={() =>
+                            void store.dispatchCommand(`sl_cmt_${step.task_id}`, 'streamlined_luna_commit', {
+                              task_id: step.task_id,
+                              commit_message: commitMsg.trim(),
+                            })
+                          }
+                        />
+                      )}
                       <BusyButton
-                        title="Đưa rác build/cache vào .gitignore"
-                        icon={<EyeOff className="w-4 h-4" />}
-                        variant="amber"
-                        isBusy={store.isActionBusy(`sl_gi_${step.task_id}`)}
+                        title="Để sau"
+                        variant="outline"
+                        isBusy={store.isActionBusy(`sl_dc_${step.task_id}`)}
                         disabled={!store.isConnectedToPc}
-                        fullWidth
+                        className={cs.designated_files.length > 0 ? 'shrink-0 px-4' : 'flex-1'}
                         onClick={() =>
-                          void store.dispatchCommand(`sl_gi_${step.task_id}`, 'streamlined_apply_gitignore', {
+                          void store.dispatchCommand(`sl_dc_${step.task_id}`, 'streamlined_dismiss_commit', {
                             task_id: step.task_id,
                           })
                         }
                       />
-                    )}
-                    <BusyButton
-                      title="Để sau"
-                      variant="outline"
-                      isBusy={store.isActionBusy(`sl_dc_${step.task_id}`)}
-                      disabled={!store.isConnectedToPc}
-                      fullWidth
-                      onClick={() =>
-                        void store.dispatchCommand(`sl_dc_${step.task_id}`, 'streamlined_dismiss_commit', {
-                          task_id: step.task_id,
-                        })
-                      }
-                    />
-                  </div>
-                </>
-              )}
-            </div>
-          )}
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Card Footer — responsive wrapping pills so labels never collide on narrow iPhone viewports */}
           <div
@@ -1448,31 +1519,136 @@ const StepFlowcard: React.FC<{
 
           {showTurns && (
             <div className="flex flex-col gap-1.5">
-              {[...step.turns].reverse().map((turn) => {
-                const tc = toneColors(turn.outcome_tone);
-                return (
-                  <button
-                    key={turn.turn_id}
-                    type="button"
-                    onClick={() => onSelectTurn(turn)}
-                    className="w-full text-left p-2.5 rounded-xl border flex flex-col gap-1"
-                    style={{ backgroundColor: '#F8FAFC', borderColor: tc.border }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[12px] font-bold text-[#0F172A] truncate">
-                        {turn.time_label} · {turn.action_label}
-                      </span>
-                      <StatusPill text={turn.outcome_label} tone={turn.outcome_tone} showDot={false} />
-                    </div>
-                    <div className="text-[11px] text-[#64748B] truncate">
-                      {turn.slot_name} · {turn.summary_line || turn.headline}
-                    </div>
-                  </button>
-                );
-              })}
+              {[...step.turns].reverse().map((turn) => (
+                <TurnHistoryRowCard key={turn.turn_id} turn={turn} onClick={() => onSelectTurn(turn)} />
+              ))}
             </div>
           )}
         </BridgeCard>
+      </div>
+    </div>
+  );
+};
+
+const TurnHistoryRowCard: React.FC<{
+  turn: MobileWorkflowTurnDto;
+  onClick: () => void;
+}> = ({ turn, onClick }) => {
+  const tc = toneColors(turn.outcome_tone);
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="tap-scale w-full text-left p-2.5 rounded-xl border bg-white flex flex-col gap-1 active:bg-[#F8FAFC]"
+      style={{ borderColor: tc.border }}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: tc.fg }} />
+          <span className="text-[12.5px] font-bold text-[#0F172A] truncate">
+            {turn.time_label} · {turn.action_label}
+          </span>
+        </div>
+        <StatusPill text={turn.outcome_label} tone={turn.outcome_tone} className="shrink-0" />
+      </div>
+      <div className="pl-4 text-[11.5px] text-[#475569] line-clamp-2 leading-snug">
+        {turn.headline || turn.summary_line || `${turn.slot_name} · Lần chạy #${turn.attempt_index}`}
+      </div>
+    </button>
+  );
+};
+
+const StepAttachmentRow: React.FC<{
+  att: MobileStepAttachmentDto;
+  onPreview: () => void;
+}> = ({ att, onPreview }) => {
+  const store = useBridgeStore();
+  const [thumbUrl, setThumbUrl] = useState<string>('');
+  const [sharing, setSharing] = useState(false);
+
+  useEffect(() => {
+    if (att.media_kind !== 'image') return;
+    let active = true;
+    void store.fetchAttachmentBlob(att).then((res) => {
+      if (active && res) setThumbUrl(res.url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [att, store]);
+
+  const handleQuickShare = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setSharing(true);
+    try {
+      const res = await store.fetchAttachmentBlob(att);
+      if (!res) {
+        store.showToast('Không thể tải tệp từ PC.', 'red');
+        return;
+      }
+      try {
+        const file = new File([res.blob], att.file_name, { type: att.mime_type });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: att.file_name });
+          return;
+        }
+      } catch {
+        // fallback to download
+      }
+      const a = document.createElement('a');
+      a.href = res.url;
+      a.download = att.file_name;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const actionLabel = att.media_kind === 'audio' ? 'Nghe' : att.media_kind === 'video' ? 'Phát' : 'Xem';
+
+  return (
+    <div className="rounded-xl bg-white border border-[#E2E8F0] p-2.5 flex flex-col gap-2">
+      {att.media_kind === 'image' && thumbUrl && (
+        <button type="button" onClick={onPreview} className="w-full block">
+          <img
+            src={thumbUrl}
+            alt={att.file_name}
+            className="w-full max-h-[190px] object-contain rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]"
+          />
+        </button>
+      )}
+      <div className="flex items-center gap-2">
+        {att.media_kind === 'image' ? (
+          <FileImage className="w-4 h-4 text-[#2563EB] shrink-0" />
+        ) : att.media_kind === 'audio' ? (
+          <FileAudio className="w-4 h-4 text-[#7C3AED] shrink-0" />
+        ) : att.media_kind === 'video' ? (
+          <FileVideo className="w-4 h-4 text-[#D97706] shrink-0" />
+        ) : (
+          <FileText className="w-4 h-4 text-[#475569] shrink-0" />
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="text-[12px] font-bold text-[#0F172A] truncate">{att.file_name}</div>
+          <div className="text-[10.5px] text-[#64748B]">{att.size_label || att.mime_type}</div>
+        </div>
+        <button
+          type="button"
+          onClick={onPreview}
+          className="px-3 py-1 rounded-full bg-[#2563EB] text-white text-[11px] font-bold shrink-0"
+        >
+          {actionLabel}
+        </button>
+        <button
+          type="button"
+          disabled={sharing}
+          onClick={(e) => void handleQuickShare(e)}
+          aria-label={`Chia sẻ hoặc tải ${att.file_name}`}
+          className="w-7 h-7 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#2563EB] flex items-center justify-center shrink-0"
+        >
+          {sharing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Share2 className="w-3.5 h-3.5" />}
+        </button>
       </div>
     </div>
   );
@@ -1496,7 +1672,8 @@ const PermissionChecklistSheet: React.FC<{ step: MobileOriginalStepDto; onClose:
   onClose,
 }) => {
   const store = useBridgeStore();
-  const items = step.pending_permission_items ?? [];
+  const liveStep = store.state.workflows.original_steps.find((s) => s.task_id === step.task_id) ?? step;
+  const items = liveStep.pending_permission_items ?? [];
   const [selected, setSelected] = useState<Record<string, boolean>>(() => {
     const map: Record<string, boolean> = {};
     for (const i of items) map[i.item_id] = i.selected_by_default;
@@ -1571,6 +1748,42 @@ const PermissionChecklistSheet: React.FC<{ step: MobileOriginalStepDto; onClose:
         </div>
       }
     >
+      {liveStep.issue_headline && (
+        <div className="p-2.5 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] text-[12px] flex flex-col gap-1">
+          <div className="font-bold text-[#92400E] flex items-start gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 text-[#D97706] shrink-0 mt-0.5" />
+            <span>{liveStep.issue_headline}</span>
+          </div>
+          {liveStep.impact_summary && (
+            <div className="text-[#78350F] leading-snug">{liveStep.impact_summary}</div>
+          )}
+        </div>
+      )}
+
+      {liveStep.codex_explanation_vi && (
+        <div className="p-2.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[12px] text-[#0F172A]">
+          <div className="font-bold text-[#2563EB] mb-0.5 flex items-center gap-1">
+            <Sparkles className="w-3.5 h-3.5" />
+            Giải thích từ Codex
+          </div>
+          <div className="whitespace-pre-wrap leading-relaxed">{liveStep.codex_explanation_vi}</div>
+        </div>
+      )}
+
+      <BusyButton
+        title="Nhờ Codex giải thích"
+        icon={<Sparkles className="w-4 h-4" />}
+        variant="outline"
+        isBusy={store.isActionBusy(`sl_exp_${liveStep.task_id}`)}
+        disabled={!store.isConnectedToPc}
+        fullWidth
+        onClick={() =>
+          void store.dispatchCommand(`sl_exp_${liveStep.task_id}`, 'streamlined_explain', {
+            task_id: liveStep.task_id,
+          })
+        }
+      />
+
       {items.length > 0 && (
         <div className="flex items-center justify-between gap-2 text-[12px] text-[#475569]">
           <span className="leading-snug">
@@ -1658,6 +1871,7 @@ const PlanAdjustmentSheet: React.FC<{ anchorTaskId: string; onClose: () => void 
 }) => {
   const store = useBridgeStore();
   const [reqText, setReqText] = useState('');
+  const lockedSteps = store.state.workflows.original_steps.filter((s) => s.counts_as_passed);
 
   return (
     <BottomSheet
@@ -1665,32 +1879,52 @@ const PlanAdjustmentSheet: React.FC<{ anchorTaskId: string; onClose: () => void 
       title="Điều chỉnh kế hoạch tại chỗ"
       subtitle="Giữ nguyên toàn bộ bước đã hoàn thành trước điểm neo"
       onClose={onClose}
+      footer={
+        <BusyButton
+          title="Nhờ Codex lập lộ trình điều chỉnh"
+          icon={<Sparkles className="w-4 h-4" />}
+          variant="primary"
+          isBusy={store.isActionBusy(`adj_plan_${anchorTaskId}`)}
+          disabled={!store.isConnectedToPc}
+          fullWidth
+          onClick={() =>
+            void store.dispatchCommand(
+              `adj_plan_${anchorTaskId}`,
+              'streamlined_request_plan_adjustment',
+              { task_id: anchorTaskId, user_request: reqText.trim() },
+              { onResponse: () => onClose() },
+            )
+          }
+        />
+      }
     >
-      <div className="text-[12.5px] text-[#475569]">
-        Mô tả thay đổi bạn muốn Codex điều chỉnh từ bước <b>{anchorTaskId}</b> trở về sau. Các bước đã đạt trước đó sẽ được khóa xanh bảo toàn.
+      {lockedSteps.length > 0 && (
+        <BridgeCard bg="#F0FDF4" border="#BBF7D0">
+          <div className="text-[12px] font-bold text-[#15803D]">
+            Các bước đã đạt — khóa cứng 100%, giữ nguyên trong quy trình này:
+          </div>
+          <div className="flex flex-col gap-1">
+            {lockedSteps.map((s) => (
+              <div key={s.task_id} className="flex items-start gap-1.5 text-[12px] text-[#0F172A]">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A] shrink-0 mt-0.5" />
+                <span>
+                  <b>Bước {s.step_number}:</b> {s.title}
+                </span>
+              </div>
+            ))}
+          </div>
+        </BridgeCard>
+      )}
+      <div className="text-[12.5px] text-[#475569] leading-snug">
+        Để trống nếu muốn Codex tự phân tích điểm chặn, các lượt đã chạy và quyền bị từ chối từ bước{' '}
+        <b>{anchorTaskId}</b> để đề xuất lộ trình mới. Hoặc nhập yêu cầu cụ thể bên dưới:
       </div>
       <textarea
         value={reqText}
         onChange={(e) => setReqText(e.target.value)}
         rows={4}
-        placeholder="Ví dụ: Bỏ qua việc sửa tệp cấu hình cũ, tách bước kiểm thử thành 2 bước nhỏ hơn..."
+        placeholder="Tùy chọn: Ví dụ bỏ qua tệp cấu hình cũ, tách bước kiểm thử thành 2 bước nhỏ hơn..."
         className="w-full rounded-xl border border-[#CBD5E1] bg-white p-3 text-[13.5px] focus:outline-none focus:border-[#2563EB]"
-      />
-      <BusyButton
-        title="Nhờ Codex đề xuất lộ trình mới"
-        icon={<Sparkles className="w-4 h-4" />}
-        variant="primary"
-        isBusy={store.isActionBusy(`adj_plan_${anchorTaskId}`)}
-        disabled={!reqText.trim() || !store.isConnectedToPc}
-        fullWidth
-        onClick={() =>
-          void store.dispatchCommand(
-            `adj_plan_${anchorTaskId}`,
-            'streamlined_request_plan_adjustment',
-            { task_id: anchorTaskId, user_request: reqText.trim() },
-            { onResponse: () => onClose() },
-          )
-        }
       />
     </BottomSheet>
   );
@@ -1705,32 +1939,83 @@ const TurnReportSheet: React.FC<{
   const [showVi, setShowVi] = useState(true);
   const [showTech, setShowTech] = useState(false);
   const [reportCollapsed, setReportCollapsed] = useState(false);
+  const [loadedPrompt, setLoadedPrompt] = useState<string>('');
+  const [loadingPrompt, setLoadingPrompt] = useState(false);
 
   const liveStep = store.state.workflows.original_steps.find((s) => s.task_id === step.task_id) ?? step;
   const turn = liveStep.turns.find((t) => t.turn_id === initialTurn.turn_id) ?? initialTurn;
   const full = store.expandedTurnReports[turn.turn_id];
   const rawReport = full?.report || turn.report_text;
   const viReport = full?.translatedVi || turn.translated_report_vi || '';
-  const promptText = full?.prompt || turn.prompt_text || '';
+  const promptText = loadedPrompt || full?.prompt || turn.prompt_text || '';
   const displayReport = showVi && viReport ? viReport : rawReport;
   const isTruncated = (Boolean(turn.report_truncated) || rawReport.includes('[… Đã rút gọn')) && !full;
   const isLongReport = isTruncated || Boolean(full) || displayReport.length > 900;
   const analyzing = turn.turn_analysis?.status === 'loading' || store.isActionBusy(`an_turn_${turn.turn_id}`);
 
+  const handleLoadFullPromptAndCopy = () => {
+    if (turn.prompt_truncated && !loadedPrompt && turn.operation_id) {
+      setLoadingPrompt(true);
+      void store.dispatchCommand(
+        `pr_full_${turn.operation_id}`,
+        'read_artifact_detail',
+        { artifact_id: `prompt:${turn.operation_id}` },
+        {
+          suppressErrorToast: true,
+          onResponse: (resp) => {
+            setLoadingPrompt(false);
+            const fullP = resp.artifact_content_md || promptText;
+            if (resp.artifact_content_md) setLoadedPrompt(resp.artifact_content_md);
+            if (fullP) store.copyText(fullP, 'Đã chép prompt kỹ thuật.', `cp_pr_${turn.turn_id}`);
+          },
+          onError: () => {
+            setLoadingPrompt(false);
+            if (promptText) store.copyText(promptText, 'Đã chép prompt kỹ thuật.', `cp_pr_${turn.turn_id}`);
+          },
+        },
+      );
+      return;
+    }
+    if (promptText) store.copyText(promptText, 'Đã chép prompt kỹ thuật.', `cp_pr_${turn.turn_id}`);
+  };
+
   return (
     <BottomSheet
       open
-      title={`${turn.time_label} · ${turn.action_label}`}
+      title={turn.action_label}
       subtitle={`Bước ${step.step_number}: ${step.title}`}
       onClose={onClose}
     >
       <BridgeCard>
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-[13px] font-bold text-[#0F172A]">{turn.slot_name}</div>
-          <StatusPill text={turn.outcome_label} tone={turn.outcome_tone} showDot={false} />
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] font-bold text-[#64748B]">
+              Bước {step.step_number}: {step.title}
+            </div>
+            <div className="text-[16px] font-bold text-[#0F172A] leading-snug mt-0.5">
+              {turn.action_label}
+            </div>
+          </div>
+          <StatusPill text={turn.outcome_label} tone={turn.outcome_tone} className="shrink-0" />
         </div>
-        <div className="text-[11.5px] text-[#64748B] font-mono">
-          {turn.operation_id} · Lần chạy #{turn.attempt_index}
+        <div className="border-t border-[#F1F5F9] pt-2 flex flex-col gap-1.5 text-[12px]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[#64748B]">Đặc vụ thực hiện:</span>
+            <SlotIdentityChip slotId={turn.slot_id} label={turn.slot_name} compact />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[#64748B]">Thời gian:</span>
+            <span className="font-semibold text-[#0F172A] text-right">
+              Thực thi: {turn.started_time_label || turn.time_label}
+              {turn.ended_time_label ? ` · Kết quả: ${turn.ended_time_label}` : ''}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[#64748B]">Mã lượt:</span>
+            <span className="font-mono text-[11px] font-semibold text-[#334155]">
+              {turn.operation_id} · Lần chạy #{turn.attempt_index}
+            </span>
+          </div>
         </div>
         <BusyButton
           title="Phân tích lượt này (Helium/Hydrogen)"
@@ -1751,32 +2036,48 @@ const TurnReportSheet: React.FC<{
             <div className="font-bold text-[#2563EB] mb-0.5">
               Phân tích · {turn.turn_analysis.agent_label || 'Helium/Hydrogen'}
             </div>
-            {turn.turn_analysis.status === 'loading' ? 'Đang phân tích...' : turn.turn_analysis.analysis_vi}
+            <div className="whitespace-pre-wrap leading-relaxed">
+              {turn.turn_analysis.status === 'loading' ? 'Đang phân tích...' : turn.turn_analysis.analysis_vi}
+            </div>
           </div>
         )}
       </BridgeCard>
 
       <BridgeCard>
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-[13px] font-bold text-[#0F172A]">Báo cáo lượt chạy</div>
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="text-[13.5px] font-bold text-[#0F172A]">Báo cáo của lượt này</div>
           {turn.has_report && rawReport && (
-            <button
-              type="button"
-              onClick={() => {
-                if (viReport) setShowVi((v) => !v);
-                else if (turn.evidence_key) {
-                  setShowVi(true);
-                  void store.dispatchCommand(`tr_turn_${turn.turn_id}`, 'translate_text', {
-                    source_key: turn.evidence_key,
-                    text: rawReport,
-                  });
-                }
-              }}
-              className="inline-flex items-center gap-1 text-[11.5px] font-bold text-[#2563EB]"
-            >
-              <Globe className="w-3.5 h-3.5" />
-              {turn.is_translating ? 'Đang dịch...' : viReport && showVi ? 'Bản gốc' : 'Dịch TV'}
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (viReport) setShowVi((v) => !v);
+                  else if (turn.evidence_key) {
+                    setShowVi(true);
+                    void store.dispatchCommand(`tr_turn_${turn.turn_id}`, 'translate_text', {
+                      source_key: turn.evidence_key,
+                      text: rawReport,
+                    });
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[11px] font-bold text-[#2563EB]"
+              >
+                <Globe className="w-3 h-3" />
+                {turn.is_translating ? 'Đang dịch...' : viReport && showVi ? 'Xem gốc' : 'Dịch TV'}
+              </button>
+              <button
+                type="button"
+                onClick={() => store.copyText(displayReport, 'Đã chép báo cáo lượt chạy.', `cp_rep_${turn.turn_id}`)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F1F5F9] border border-[#CBD5E1] text-[11px] font-bold text-[#0F172A]"
+              >
+                {store.copiedKey === `cp_rep_${turn.turn_id}` ? (
+                  <Check className="w-3 h-3 text-[#16A34A]" />
+                ) : (
+                  <Copy className="w-3 h-3 text-[#475569]" />
+                )}
+                {store.copiedKey === `cp_rep_${turn.turn_id}` ? 'Đã chép' : 'Chép'}
+              </button>
+            </div>
           )}
         </div>
         {turn.has_report ? (
@@ -1822,13 +2123,43 @@ const TurnReportSheet: React.FC<{
           onClick={() => setShowTech((v) => !v)}
           className="flex items-center justify-between text-[13px] font-bold text-[#0F172A]"
         >
-          Chi tiết kỹ thuật (Prompt & Tệp)
-          {showTech ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          <span>Chi tiết kỹ thuật (Tệp, Model, Prompt)</span>
+          {showTech ? <ChevronUp className="w-4 h-4 text-[#64748B]" /> : <ChevronDown className="w-4 h-4 text-[#64748B]" />}
         </button>
-        {showTech && promptText && (
-          <pre className="text-[11px] font-mono bg-[#F1F5F9] p-2.5 rounded-xl overflow-x-auto whitespace-pre-wrap break-words text-[#334155]">
-            {promptText}
-          </pre>
+        {showTech && (
+          <div className="flex flex-col gap-2 pt-2 border-t border-[#F1F5F9]">
+            {turn.routing_badge && (
+              <div className="text-[12px] text-[#334155]">
+                <b>Điều phối:</b> <span className="font-mono text-[#2563EB]">{turn.routing_badge}</span>
+              </div>
+            )}
+            {liveStep.target_paths.length > 0 && (
+              <div className="flex flex-col gap-1">
+                <div className="text-[11.5px] font-bold text-[#475569]">Tệp mục tiêu ({liveStep.target_paths.length}):</div>
+                {liveStep.target_paths.map((p) => (
+                  <div key={p} className="text-[11px] font-mono text-[#0F172A] bg-[#F1F5F9] px-2 py-1 rounded-md break-all">
+                    {p}
+                  </div>
+                ))}
+              </div>
+            )}
+            {promptText && (
+              <>
+                <button
+                  type="button"
+                  disabled={loadingPrompt}
+                  onClick={handleLoadFullPromptAndCopy}
+                  className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-[11.5px] font-bold text-[#2563EB]"
+                >
+                  {loadingPrompt ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Copy className="w-3.5 h-3.5" />}
+                  {store.copiedKey === `cp_pr_${turn.turn_id}` ? 'Đã chép Prompt' : 'Chép Prompt kỹ thuật'}
+                </button>
+                <pre className="text-[11px] font-mono bg-[#F1F5F9] border border-[#E2E8F0] p-2.5 rounded-xl overflow-x-auto whitespace-pre-wrap break-words text-[#334155]">
+                  {promptText}
+                </pre>
+              </>
+            )}
+          </div>
         )}
         {turn.can_retry && turn.operation_id && (
           <BusyButton
@@ -1853,28 +2184,53 @@ const TurnReportSheet: React.FC<{
 const FlowcardDetailSheet: React.FC<{
   step: MobileOriginalStepDto;
   onClose: () => void;
+  onOpenPermissions: () => void;
   onOpenTurn: (t: MobileWorkflowTurnDto) => void;
-}> = ({ step, onClose, onOpenTurn }) => {
+}> = ({ step, onClose, onOpenPermissions, onOpenTurn }) => {
   const store = useBridgeStore();
+  const liveStep = store.state.workflows.original_steps.find((s) => s.task_id === step.task_id) ?? step;
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState('');
+
+  const storeAnswer = store.state.workflows.v31_flowcard_answer;
+  const effectiveAnswer =
+    answer || (storeAnswer && storeAnswer.step_id === liveStep.task_id ? storeAnswer.text : '');
+  const pendingPerms = liveStep.pending_permission_items ?? [];
 
   return (
     <BottomSheet
       open
-      title={`Bước ${step.step_number}: ${step.title}`}
-      subtitle={step.task_id}
+      title={`Bước ${liveStep.step_number}: ${liveStep.title}`}
+      subtitle={liveStep.task_id}
       onClose={onClose}
     >
+      {pendingPerms.length > 0 && (
+        <BusyButton
+          title={`Xem yêu cầu & Xử lý quyền (${pendingPerms.length})`}
+          icon={<ListChecks className="w-4 h-4" />}
+          variant="amber"
+          fullWidth
+          onClick={onOpenPermissions}
+        />
+      )}
+
       <BridgeCard>
         <div className="text-[12.5px] font-bold text-[#0F172A]">Mục tiêu</div>
-        <div className="text-[13px] text-[#334155]">{step.objective || 'Theo kế hoạch đã duyệt.'}</div>
-        <div className="text-[12.5px] font-bold text-[#0F172A] pt-1">
-          Tệp mục tiêu ({step.target_paths.length})
+        <div className="text-[13px] text-[#334155] leading-relaxed">
+          {liveStep.objective || 'Theo kế hoạch đã duyệt.'}
         </div>
-        <div className="flex flex-col gap-0.5 text-[11.5px] font-mono text-[#2563EB]">
-          {step.target_paths.map((p) => (
-            <span key={p} className="break-all">• {p}</span>
+        <div className="text-[12.5px] font-bold text-[#0F172A] pt-1">
+          Tệp mục tiêu ({liveStep.target_paths.length})
+        </div>
+        <div className="flex flex-col gap-1.5">
+          {liveStep.target_paths.map((p) => (
+            <div
+              key={p}
+              className="flex items-center gap-2 px-2.5 py-2 rounded-lg bg-[#F1F5F9] text-[11.5px] font-mono text-[#0F172A] break-all"
+            >
+              <FileCode2 className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+              <span className="min-w-0 flex-1">{p}</span>
+            </div>
           ))}
         </div>
       </BridgeCard>
@@ -1886,18 +2242,22 @@ const FlowcardDetailSheet: React.FC<{
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             placeholder="Ví dụ: Vì sao bước này bị dừng?"
-            className="flex-1 rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px] focus:outline-none focus:border-[#2563EB]"
+            className="flex-1 rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-[13px] focus:outline-none focus:border-[#2563EB]"
           />
           <BusyButton
             title="Hỏi"
             variant="primary"
-            isBusy={store.isActionBusy(`ask_fc_${step.task_id}`)}
+            isBusy={store.isActionBusy(`ask_fc_${liveStep.task_id}`)}
             disabled={!question.trim()}
             onClick={() =>
               void store.dispatchCommand(
-                `ask_fc_${step.task_id}`,
+                `ask_fc_${liveStep.task_id}`,
                 'v31_ask_codex_step',
-                { workflow_id: store.state.workflows.active_task_id, step_id: step.task_id, question: question.trim() },
+                {
+                  workflow_id: store.state.workflows.active_task_id,
+                  step_id: liveStep.task_id,
+                  question: question.trim(),
+                },
                 {
                   successToast: '',
                   onResponse: (resp) => {
@@ -1909,9 +2269,9 @@ const FlowcardDetailSheet: React.FC<{
             }
           />
         </div>
-        {answer && (
-          <div className="p-2.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[12.5px] text-[#0F172A] whitespace-pre-wrap">
-            {answer}
+        {effectiveAnswer && (
+          <div className="p-2.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[12.5px] text-[#0F172A]">
+            <MarkdownView content={effectiveAnswer} onCopy={(t) => store.copyText(t)} />
           </div>
         )}
         <div className="grid grid-cols-2 gap-2">
@@ -1919,12 +2279,12 @@ const FlowcardDetailSheet: React.FC<{
             title="Kiểm tra lại"
             icon={<RefreshCw className="w-3.5 h-3.5" />}
             variant="outline"
-            isBusy={store.isActionBusy(`rec_fc_${step.task_id}`)}
+            isBusy={store.isActionBusy(`rec_fc_${liveStep.task_id}`)}
             onClick={() =>
               void store.dispatchCommand(
-                `rec_fc_${step.task_id}`,
+                `rec_fc_${liveStep.task_id}`,
                 'v31_recheck_step',
-                { workflow_id: store.state.workflows.active_task_id, step_id: step.task_id },
+                { workflow_id: store.state.workflows.active_task_id, step_id: liveStep.task_id },
                 {
                   successToast: '',
                   onResponse: (resp) => {
@@ -1938,12 +2298,12 @@ const FlowcardDetailSheet: React.FC<{
           <BusyButton
             title="Phân tích nguyên nhân"
             variant="outline"
-            isBusy={store.isActionBusy(`rca_fc_${step.task_id}`)}
+            isBusy={store.isActionBusy(`rca_fc_${liveStep.task_id}`)}
             onClick={() =>
               void store.dispatchCommand(
-                `rca_fc_${step.task_id}`,
+                `rca_fc_${liveStep.task_id}`,
                 'v31_analyze_rca',
-                { workflow_id: store.state.workflows.active_task_id, step_id: step.task_id },
+                { workflow_id: store.state.workflows.active_task_id, step_id: liveStep.task_id },
                 {
                   successToast: '',
                   onResponse: (resp) => {
@@ -1957,22 +2317,14 @@ const FlowcardDetailSheet: React.FC<{
         </div>
       </BridgeCard>
 
-      {step.turns.length > 0 && (
+      {liveStep.turns.length > 0 && (
         <BridgeCard>
-          <div className="text-[13px] font-bold text-[#0F172A]">Các lượt thực hiện ({step.turns.length})</div>
-          {[...step.turns].reverse().map((t) => (
-            <button
-              key={t.turn_id}
-              type="button"
-              onClick={() => onOpenTurn(t)}
-              className="w-full text-left p-2.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-between gap-2"
-            >
-              <span className="text-[12px] font-semibold text-[#0F172A] truncate">
-                {t.time_label} · {t.action_label}
-              </span>
-              <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" />
-            </button>
-          ))}
+          <div className="text-[13px] font-bold text-[#0F172A]">Các lượt thực hiện ({liveStep.turns.length})</div>
+          <div className="flex flex-col gap-1.5">
+            {[...liveStep.turns].reverse().map((t) => (
+              <TurnHistoryRowCard key={t.turn_id} turn={t} onClick={() => onOpenTurn(t)} />
+            ))}
+          </div>
         </BridgeCard>
       )}
     </BottomSheet>

@@ -1,13 +1,27 @@
-import React, { useState } from 'react';
-import { Check, Folder, Plus } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Check, Folder, Lock, Plus } from 'lucide-react';
 import { useBridgeStore } from '../core/syncStore';
-import { BottomSheet, BridgeCard, BusyButton } from './UiAtoms';
+import { BottomSheet, BridgeCard, BusyButton, SearchInputBar } from './UiAtoms';
 
 export const ProjectSelectorSheet: React.FC = () => {
   const store = useBridgeStore();
   const [adding, setAdding] = useState(false);
+  const [search, setSearch] = useState('');
   const [name, setName] = useState('');
   const [wsPath, setWsPath] = useState('');
+
+  const isBusy =
+    store.state.workflows.control_state.toLowerCase().includes('run') ||
+    Boolean(store.state.workflows.action_busy) ||
+    store.state.slots.some((s) => s.is_busy || s.is_cancelling);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return store.state.projects;
+    return store.state.projects.filter(
+      (p) => p.name.toLowerCase().includes(q) || p.workspace_path.toLowerCase().includes(q),
+    );
+  }, [store.state.projects, search]);
 
   return (
     <BottomSheet
@@ -19,16 +33,36 @@ export const ProjectSelectorSheet: React.FC = () => {
         store.setShowProjectSheet(false);
       }}
     >
-      {store.state.projects.length === 0 ? (
+      {isBusy && (
+        <div className="shrink-0 p-2.5 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] flex items-start gap-2 text-[12px] text-[#92400E]">
+          <Lock className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
+          <div>
+            <b>Tạm khóa chuyển dự án:</b> Đang có quy trình hoặc agent chạy trên PC. Vui lòng chờ hoàn tất hoặc tạm dừng trước khi đổi dự án.
+          </div>
+        </div>
+      )}
+
+      {store.state.projects.length > 2 && (
+        <SearchInputBar
+          value={search}
+          onChange={setSearch}
+          placeholder="Tìm tên dự án hoặc đường dẫn..."
+        />
+      )}
+
+      {filtered.length === 0 ? (
         <div className="text-[13px] text-[#64748B] text-center py-6">
-          Chưa có dự án nào được đồng bộ từ PC.
+          {store.state.projects.length === 0
+            ? 'Chưa có dự án nào được đồng bộ từ PC.'
+            : 'Không tìm thấy dự án phù hợp.'}
         </div>
       ) : (
         <div className="flex flex-col gap-2">
-          {store.state.projects.map((p) => (
+          {filtered.map((p) => (
             <button
               key={p.project_id}
               type="button"
+              disabled={isBusy && !p.is_selected}
               onClick={() => {
                 void store.dispatchCommand(
                   `sel_proj_${p.project_id}`,
@@ -39,9 +73,9 @@ export const ProjectSelectorSheet: React.FC = () => {
                   },
                 );
               }}
-              className={`w-full text-left p-3 rounded-[14px] border flex items-center gap-3 ${
+              className={`tap-scale w-full text-left p-3 rounded-[14px] border flex items-center gap-3 ${
                 p.is_selected ? 'bg-[#EFF6FF] border-[#BFDBFE]' : 'bg-white border-[#E2E8F0]'
-              }`}
+              } ${isBusy && !p.is_selected ? 'opacity-50 cursor-not-allowed' : ''}`}
             >
               <div
                 className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${

@@ -197,6 +197,12 @@ export interface BridgeStoreContextValue {
   setViewedWorkflowId: (id: string | null) => void;
   selectedAgentSlotId: string | null;
   setSelectedAgentSlotId: (id: string | null) => void;
+  selectedArtifactId: string | null;
+  setSelectedArtifactId: (id: string | null) => void;
+  selectedSettingsPage: string | null;
+  setSelectedSettingsPage: (pageId: string | null) => void;
+  openSettingsPage: (pageId: string) => void;
+  copiedKey: string;
   chatMode: 'exchange' | 'survey' | 'plan';
   setChatMode: (m: 'exchange' | 'survey' | 'plan') => void;
   surveyTarget: 'auto' | 'hydrogen' | 'helium';
@@ -217,7 +223,7 @@ export interface BridgeStoreContextValue {
   toast: ToastPayload | null;
   dismissToast: () => void;
   showToast: (t: ToastPayload | string, tone?: string) => void;
-  copyText: (text: string, label?: string) => void;
+  copyText: (text: string, label?: string, copyKey?: string) => void;
   // Notifications
   notifications: BridgeNotificationItem[];
   unreadCount: number;
@@ -289,6 +295,9 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [interactionOpenChannel, setInteractionOpenChannel] = useState<string | null>(null);
   const [viewedWorkflowId, setViewedWorkflowId] = useState<string | null>(null);
   const [selectedAgentSlotId, setSelectedAgentSlotId] = useState<string | null>(null);
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
+  const [selectedSettingsPage, setSelectedSettingsPage] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string>('');
   const [chatMode, setChatMode] = useState<'exchange' | 'survey' | 'plan'>('exchange');
   const [surveyTarget, setSurveyTarget] = useState<'auto' | 'hydrogen' | 'helium'>('auto');
   const [showPairingSheet, setShowPairingSheet] = useState<boolean>(false);
@@ -345,6 +354,7 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const lastSyncActivityAtRef = useRef<number>(0);
   const lastCommandAtRef = useRef<number>(0);
   const toastTimerRef = useRef<number | null>(null);
+  const copyKeyTimerRef = useRef<number | null>(null);
   const retryActionIdsRef = useRef<Record<string, string>>({});
   const blobCacheRef = useRef<Map<string, { blob: Blob; url: string }>>(new Map());
   const mountedRef = useRef<boolean>(true);
@@ -373,11 +383,21 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, []);
 
   const copyText = useCallback(
-    (text: string, label = 'Đã sao chép vào bộ nhớ tạm.') => {
+    (text: string, label = 'Đã sao chép vào bộ nhớ tạm.', copyKey?: string) => {
+      const markCopied = () => {
+        if (copyKey) {
+          if (copyKeyTimerRef.current) window.clearTimeout(copyKeyTimerRef.current);
+          setCopiedKey(copyKey);
+          copyKeyTimerRef.current = window.setTimeout(() => {
+            if (mountedRef.current) setCopiedKey('');
+          }, 1800);
+        }
+        showToast(label, 'green');
+      };
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard
           .writeText(text)
-          .then(() => showToast(label, 'green'))
+          .then(markCopied)
           .catch(() => {
             try {
               const ta = document.createElement('textarea');
@@ -388,7 +408,7 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
               ta.select();
               document.execCommand('copy');
               document.body.removeChild(ta);
-              showToast(label, 'green');
+              markCopied();
             } catch {
               showToast('Không thể sao chép tự động.', 'amber');
             }
@@ -403,7 +423,7 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
           ta.select();
           document.execCommand('copy');
           document.body.removeChild(ta);
-          showToast(label, 'green');
+          markCopied();
         } catch {
           showToast('Không thể sao chép tự động.', 'amber');
         }
@@ -411,6 +431,12 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
     },
     [showToast],
   );
+
+  const openSettingsPage = useCallback((pageId: string) => {
+    setShowNotifSheet(false);
+    setSelectedTab(4);
+    setSelectedSettingsPage(pageId);
+  }, []);
 
   const enqueueBanners = useCallback((incoming: NotificationBannerPayload[]) => {
     if (incoming.length === 0) return;
@@ -1620,6 +1646,7 @@ function humanizeCommandError(raw: string): string {
       window.removeEventListener('online', onOnline);
       stopWebSocket();
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (copyKeyTimerRef.current) window.clearTimeout(copyKeyTimerRef.current);
       if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
     };
   }, [fetchDeltaCatchUp, startWebSocket, stopWebSocket]);
@@ -1650,6 +1677,12 @@ function humanizeCommandError(raw: string): string {
     setViewedWorkflowId,
     selectedAgentSlotId,
     setSelectedAgentSlotId,
+    selectedArtifactId,
+    setSelectedArtifactId,
+    selectedSettingsPage,
+    setSelectedSettingsPage,
+    openSettingsPage,
+    copiedKey,
     chatMode,
     setChatMode,
     surveyTarget,

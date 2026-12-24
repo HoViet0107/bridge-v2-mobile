@@ -37,7 +37,10 @@ const AppShell: React.FC = () => {
 
   const hideTabBar =
     (store.selectedTab === 0 && Boolean(store.interactionOpenChannel)) ||
-    (store.selectedTab === 1 && Boolean(store.viewedWorkflowId));
+    (store.selectedTab === 1 && Boolean(store.viewedWorkflowId)) ||
+    (store.selectedTab === 2 && Boolean(store.selectedAgentSlotId)) ||
+    (store.selectedTab === 3 && Boolean(store.selectedArtifactId)) ||
+    (store.selectedTab === 4 && Boolean(store.selectedSettingsPage));
 
   return (
     <div className="h-[100dvh] w-full max-w-[600px] mx-auto flex flex-col bg-[#F7F8FA] relative overflow-hidden shadow-sm">
@@ -76,7 +79,7 @@ const AppShell: React.FC = () => {
 
       {/* Uniform 5-Tab Bottom Bar */}
       {!hideTabBar && (
-        <nav className="bg-white border-t border-[#E2E8F0] safe-pb shrink-0">
+        <nav className="bg-white/95 backdrop-blur-md border-t border-[#E2E8F0] safe-pb shrink-0">
           <div className="grid grid-cols-5 h-[58px]">
             {TABS.map((t) => {
               const Icon = t.icon;
@@ -86,7 +89,7 @@ const AppShell: React.FC = () => {
                   key={t.id}
                   type="button"
                   onClick={() => store.setSelectedTab(t.id)}
-                  className={`flex flex-col items-center justify-center gap-0.5 ${
+                  className={`tap-scale flex flex-col items-center justify-center gap-0.5 transition-colors ${
                     active ? 'text-[#2563EB]' : 'text-[#64748B]'
                   }`}
                 >

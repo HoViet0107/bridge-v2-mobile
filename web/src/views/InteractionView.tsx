@@ -2,47 +2,41 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
-  Atom,
-  Bolt,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Copy,
+  FileCode2,
   FileText,
+  FlaskConical,
   GitBranch,
   Globe,
-  Layers,
   Lightbulb,
   Loader2,
   Lock,
-  MessageSquare,
   QrCode,
   Search,
-  ShieldCheck,
   Sparkles,
   Square,
-  Wrench,
-  X,
 } from 'lucide-react';
 import { useBridgeStore } from '../core/syncStore';
 import { slotIdentity, toneColors } from '../core/theme';
 import type { MobileChatMessageDto, MobilePlanCardDto, MobileSlotDto } from '../core/types';
 import { AppRootHeaderBar } from '../components/HeaderBar';
 import { MarkdownView } from '../components/MarkdownView';
-import { BottomSheet, BridgeCard, BusyButton, EmptyStateCard, StatusPill } from '../components/UiAtoms';
-
-const SlotIcon: React.FC<{ slotId: string; size?: number; color?: string }> = ({ slotId, size = 18, color }) => {
-  const k = slotId.toLowerCase();
-  const props = { size, style: color ? { color } : undefined };
-  if (k === 'group') return <MessageSquare {...props} />;
-  if (k === 'codex') return <Sparkles {...props} />;
-  if (k === 'hydrogen') return <Search {...props} />;
-  if (k === 'neon') return <Bolt {...props} />;
-  if (k === 'carbon') return <ShieldCheck {...props} />;
-  if (k === 'agent6' || k === 'helium') return <Atom {...props} />;
-  if (k === 'neon_orchestrator') return <Wrench {...props} />;
-  if (k === 'carbon_orchestrator') return <ShieldCheck {...props} />;
-  return <Layers {...props} />;
-};
+import {
+  BottomSheet,
+  BridgeCard,
+  BusyButton,
+  EmptyStateCard,
+  SearchInputBar,
+  SlotIcon,
+  SlotIdentityChip,
+  StatusPill,
+} from '../components/UiAtoms';
 
 export const InteractionView: React.FC = () => {
   const store = useBridgeStore();
@@ -124,20 +118,11 @@ export const InteractionView: React.FC = () => {
           {pendingPlans > 0 && <StatusPill text={`${pendingPlans} kế hoạch chờ`} tone="amber" />}
         </div>
 
-        <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white border border-[#E2E8F0]">
-          <Search className="w-4 h-4 text-[#64748B] shrink-0" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tìm kênh, agent hoặc nội dung tin nhắn..."
-            className="flex-1 text-[13.5px] bg-transparent focus:outline-none text-[#0F172A]"
-          />
-          {search && (
-            <button type="button" onClick={() => setSearch('')} className="text-[#64748B]">
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
+        <SearchInputBar
+          value={search}
+          onChange={setSearch}
+          placeholder="Tìm kênh, agent hoặc nội dung tin nhắn..."
+        />
 
         {!store.endpoint && (
           <BridgeCard bg="#FEF3C7" border="#FDE68A">
@@ -268,24 +253,19 @@ const ChannelRowCard: React.FC<{
   onClick: () => void;
 }> = ({ channelId, title, subtitle, lastMsg, badge, badgeTone, isBusy, isConnected, hasDraft, onClick }) => {
   const isGroup = channelId === 'group';
-  const meta = slotIdentity(channelId);
-  const fg = isGroup ? '#2563EB' : meta.fg;
-  const bg = isGroup ? '#EFF6FF' : meta.bg;
-
   const preview = lastMsg
     ? (lastMsg.report_summary_headline || lastMsg.body.replace(/\s+/g, ' ')).slice(0, 140)
     : 'Chưa có tin nhắn trong phiên hiện tại.';
+  void isGroup;
 
   return (
     <button
       type="button"
       onClick={onClick}
-      className="shrink-0 w-full text-left bg-white border border-[#E2E8F0] rounded-[16px] p-3 flex items-start gap-3 active:bg-[#F8FAFC]"
+      className="tap-scale shrink-0 w-full text-left bg-white border border-[#E2E8F0] rounded-[16px] p-3 flex items-start gap-3 active:bg-[#F8FAFC]"
     >
       <div className="relative shrink-0">
-        <div className="w-11 h-11 rounded-full flex items-center justify-center" style={{ backgroundColor: bg }}>
-          <SlotIcon slotId={channelId} size={19} color={fg} />
-        </div>
+        <SlotIcon slotId={channelId} size="md" />
         {(isConnected || isBusy) && (
           <span
             className="w-3 h-3 rounded-full border-2 border-white absolute bottom-0 right-0"
@@ -328,8 +308,10 @@ const InteractionThreadView: React.FC<{
   const identity = slotIdentity(channelId, currentSlot?.display_name, currentSlot?.role_label);
   const messages = isGroup ? store.state.group_messages : currentSlot?.messages ?? [];
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [activePlan, setActivePlan] = useState<{ plan: MobilePlanCardDto; msg: MobileChatMessageDto } | null>(null);
+  const [showRawPlanMd, setShowRawPlanMd] = useState(false);
 
   const firstPendingPlan = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -365,10 +347,18 @@ const InteractionThreadView: React.FC<{
 
   const draft = store.getDraft(channelId);
 
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(120, Math.max(40, el.scrollHeight))}px`;
+  }, [draft]);
+
   const sendMessage = () => {
     const text = draft.trim();
     if (!text || !store.endpoint) return;
     store.setDraft(channelId, '');
+    if (composerRef.current) composerRef.current.style.height = '40px';
     setAtBottom(true);
     void store.dispatchCommand('send_msg_codex', 'send_message', {
       target: 'group',
@@ -391,12 +381,15 @@ const InteractionThreadView: React.FC<{
             <ChevronLeft className="w-5 h-5" />
             <span>Quay lại</span>
           </button>
-          <div className="min-w-0 flex-1">
-            <div className="text-[14.5px] font-bold text-[#0F172A] truncate">
-              {isGroup ? 'Kênh Chung — Codex' : `${identity.shortName} · Slot ${identity.slotNumber}`}
-            </div>
-            <div className="text-[11px] text-[#475569] truncate">
-              {isGroup ? 'Nhóm phối hợp 8 Agent' : identity.roleLabel}
+          <div className="min-w-0 flex-1 flex items-center gap-2">
+            {!isGroup && <SlotIcon slotId={channelId} size="sm" />}
+            <div className="min-w-0 flex-1">
+              <div className="text-[14.5px] font-bold text-[#0F172A] truncate leading-tight">
+                {isGroup ? 'Kênh Chung — Codex' : `${identity.shortName} · Slot ${identity.slotNumber}`}
+              </div>
+              <div className="text-[11px] text-[#475569] truncate">
+                {isGroup ? 'Nhóm phối hợp 8 Agent' : identity.roleLabel}
+              </div>
             </div>
           </div>
           {activeWf && (
@@ -485,7 +478,7 @@ const InteractionThreadView: React.FC<{
 
           {messages.length === 0 ? (
             <EmptyStateCard
-              icon={<SlotIcon slotId={channelId} size={28} />}
+              icon={<SlotIcon slotId={channelId} size="lg" />}
               title={isGroup ? 'Kênh Chung chưa có tin nhắn' : `${identity.shortName} chưa có lịch sử`}
               message={
                 isGroup
@@ -626,6 +619,7 @@ const InteractionThreadView: React.FC<{
 
           <div className="flex items-end gap-2">
             <textarea
+              ref={composerRef}
               value={draft}
               onChange={(e) => store.setDraft(channelId, e.target.value)}
               rows={1}
@@ -636,7 +630,7 @@ const InteractionThreadView: React.FC<{
                   ? 'Nhập nội dung để Hydrogen / Helium khảo sát...'
                   : 'Trao đổi với Codex...'
               }
-              className="flex-1 max-h-[120px] min-h-[42px] rounded-[18px] bg-[#F1F5F9] border border-[#E2E8F0] px-3.5 py-2.5 text-[14px] focus:outline-none focus:border-[#2563EB] resize-none"
+              className="flex-1 max-h-[120px] min-h-[40px] rounded-[20px] bg-[#F1F5F9] border border-[#E2E8F0] px-3.5 py-2.5 text-[14px] leading-snug focus:outline-none focus:border-[#2563EB] resize-none"
             />
             {isBusy ? (
               <button
@@ -669,54 +663,15 @@ const InteractionThreadView: React.FC<{
 
       <BottomSheet
         open={Boolean(activePlan)}
-        title={activePlan?.plan.title || 'Chi tiết kế hoạch'}
+        title={activePlan?.plan.display_title || activePlan?.plan.title || 'Chi tiết kế hoạch'}
         subtitle={activePlan?.plan.created_at_full_label || activePlan?.plan.plan_uid}
-        onClose={() => setActivePlan(null)}
-      >
-        {activePlan && (
-          <div className="flex flex-col gap-3">
-            {!activePlan.plan.is_valid && activePlan.plan.validation_warning && (
-              <div className="p-3 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] text-[12.5px] text-[#92400E] font-medium">
-                {activePlan.plan.validation_warning}
-              </div>
-            )}
-            <BridgeCard>
-              <div className="text-[12.5px] font-bold text-[#0F172A]">Mục tiêu</div>
-              <div className="text-[13px] text-[#334155] leading-relaxed">{activePlan.plan.objective}</div>
-              <div className="flex flex-wrap gap-1.5">
-                <StatusPill text={`Thực thi: ${activePlan.plan.executor_slot}`} tone="amber" showDot={false} />
-                <StatusPill text={`Kiểm chứng: ${activePlan.plan.verifier_slot}`} tone="green" showDot={false} />
-              </div>
-            </BridgeCard>
-            <BridgeCard>
-              <div className="text-[12.5px] font-bold text-[#0F172A]">
-                Các bước thực hiện ({activePlan.plan.steps_summary.length})
-              </div>
-              {activePlan.plan.steps_summary.map((st, idx) => (
-                <div key={idx} className="text-[12.5px] text-[#334155] p-2 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
-                  <b>{idx + 1}.</b> {st}
-                </div>
-              ))}
-            </BridgeCard>
-            <BridgeCard>
-              <div className="text-[12.5px] font-bold text-[#0F172A]">
-                Tệp mục tiêu ({activePlan.plan.target_paths.length})
-              </div>
-              <div className="flex flex-col gap-1">
-                {activePlan.plan.target_paths.length === 0 ? (
-                  <div className="text-[12px] text-[#DC2626] font-semibold">
-                    ⚠️ Kế hoạch thiếu target_paths — cần bổ sung trước khi tạo quy trình!
-                  </div>
-                ) : (
-                  activePlan.plan.target_paths.map((p) => (
-                    <div key={p} className="text-[11.5px] font-mono text-[#2563EB] break-all">
-                      • {p}
-                    </div>
-                  ))
-                )}
-              </div>
-            </BridgeCard>
-            {activePlan.plan.linked_task_id ? (
+        onClose={() => {
+          setActivePlan(null);
+          setShowRawPlanMd(false);
+        }}
+        footer={
+          activePlan ? (
+            activePlan.plan.linked_task_id ? (
               <BusyButton
                 title={`Mở quy trình ${activePlan.plan.linked_task_id}`}
                 variant="emerald"
@@ -724,13 +679,15 @@ const InteractionThreadView: React.FC<{
                 onClick={() => {
                   const tid = activePlan.plan.linked_task_id;
                   setActivePlan(null);
+                  setShowRawPlanMd(false);
                   store.navigateToWorkflowStep(tid);
                 }}
               />
             ) : (
               <div className="flex flex-col gap-2">
                 <BusyButton
-                  title="Duyệt & Bắt đầu ngay"
+                  title="Phê duyệt & Bắt đầu quy trình"
+                  icon={<Check className="w-4 h-4" />}
                   variant="primary"
                   isBusy={store.isActionBusy(`apr_plan_${activePlan.plan.plan_uid}`)}
                   disabled={!store.isConnectedToPc || !activePlan.plan.is_valid}
@@ -742,6 +699,7 @@ const InteractionThreadView: React.FC<{
                       'approve_plan',
                       {
                         plan_uid: p.plan_uid,
+                        message_uid: activePlan.msg.message_uid,
                         raw_plan_markdown: p.raw_plan_markdown,
                         message_body: activePlan.msg.body,
                         start_immediately: true,
@@ -749,6 +707,7 @@ const InteractionThreadView: React.FC<{
                       {
                         onResponse: (resp) => {
                           setActivePlan(null);
+                          setShowRawPlanMd(false);
                           const tid = typeof resp.data?.task_id === 'string' ? resp.data.task_id : '';
                           if (tid) store.navigateToWorkflowStep(tid);
                         },
@@ -757,7 +716,7 @@ const InteractionThreadView: React.FC<{
                   }}
                 />
                 <BusyButton
-                  title="Chỉ tạo sơ đồ (chưa chạy)"
+                  title="Chỉ tạo quy trình (chờ bấm chạy sau)"
                   variant="outline"
                   isBusy={store.isActionBusy(`apr_plan_${activePlan.plan.plan_uid}`)}
                   disabled={!store.isConnectedToPc || !activePlan.plan.is_valid}
@@ -769,6 +728,7 @@ const InteractionThreadView: React.FC<{
                       'approve_plan',
                       {
                         plan_uid: p.plan_uid,
+                        message_uid: activePlan.msg.message_uid,
                         raw_plan_markdown: p.raw_plan_markdown,
                         message_body: activePlan.msg.body,
                         start_immediately: false,
@@ -776,6 +736,7 @@ const InteractionThreadView: React.FC<{
                       {
                         onResponse: (resp) => {
                           setActivePlan(null);
+                          setShowRawPlanMd(false);
                           const tid = typeof resp.data?.task_id === 'string' ? resp.data.task_id : '';
                           if (tid) store.navigateToWorkflowStep(tid);
                         },
@@ -784,6 +745,126 @@ const InteractionThreadView: React.FC<{
                   }}
                 />
               </div>
+            )
+          ) : undefined
+        }
+      >
+        {activePlan && (
+          <div className="flex flex-col gap-3">
+            {!activePlan.plan.is_valid && activePlan.plan.validation_warning && (
+              <div className="p-3 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] text-[12.5px] text-[#92400E] font-medium">
+                {activePlan.plan.validation_warning}
+              </div>
+            )}
+            <BridgeCard>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <StatusPill
+                  text={activePlan.plan.linked_task_id ? `Đã tạo · ${activePlan.plan.linked_task_id}` : 'Chờ phê duyệt'}
+                  tone={activePlan.plan.linked_task_id ? 'green' : 'amber'}
+                />
+                {(activePlan.plan.complexity || activePlan.plan.risk_level) && (
+                  <StatusPill
+                    text={[activePlan.plan.complexity, activePlan.plan.risk_level].filter(Boolean).join(' · ')}
+                    tone="gray"
+                    showDot={false}
+                  />
+                )}
+              </div>
+              <div className="text-[12.5px] font-bold text-[#0F172A]">Mục tiêu</div>
+              <div className="text-[13px] text-[#334155] leading-relaxed">{activePlan.plan.objective}</div>
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#F1F5F9]">
+                <SlotIdentityChip slotId={activePlan.plan.executor_slot || 'neon'} label={`Thực thi: ${activePlan.plan.executor_slot}`} compact />
+                <SlotIdentityChip slotId={activePlan.plan.verifier_slot || 'carbon'} label={`Kiểm chứng: ${activePlan.plan.verifier_slot}`} compact />
+              </div>
+            </BridgeCard>
+
+            <BridgeCard>
+              <div className="text-[12.5px] font-bold text-[#0F172A]">
+                Lộ trình các bước ({activePlan.plan.steps_summary.length})
+              </div>
+              <div className="flex flex-col gap-2">
+                {activePlan.plan.steps_summary.map((st, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-start gap-2.5 p-2.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]"
+                  >
+                    <span className="w-6 h-6 rounded-full bg-[#2563EB] text-white text-[11.5px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                      {idx + 1}
+                    </span>
+                    <span className="text-[12.5px] text-[#0F172A] leading-snug flex-1">{st}</span>
+                  </div>
+                ))}
+              </div>
+            </BridgeCard>
+
+            <BridgeCard>
+              <div className="text-[12.5px] font-bold text-[#0F172A]">
+                Phạm vi tệp mục tiêu ({activePlan.plan.target_paths.length})
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {activePlan.plan.target_paths.length === 0 ? (
+                  <div className="p-2.5 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-[12px] text-[#DC2626] font-semibold">
+                    ⚠️ Kế hoạch thiếu target_paths — cần bổ sung trước khi tạo quy trình!
+                  </div>
+                ) : (
+                  activePlan.plan.target_paths.map((p) => (
+                    <div
+                      key={p}
+                      className="flex items-center gap-2 px-2.5 py-2 rounded-lg bg-[#F1F5F9] text-[11.5px] font-mono text-[#0F172A] break-all"
+                    >
+                      <FileCode2 className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                      <span className="min-w-0 flex-1">{p}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </BridgeCard>
+
+            {(activePlan.plan.acceptance_mode || activePlan.plan.acceptance_scenario_vi) && (
+              <BridgeCard
+                bg={activePlan.plan.acceptance_mode === 'no_dev' ? '#F8FAFC' : '#F0FDF4'}
+                border={activePlan.plan.acceptance_mode === 'no_dev' ? '#E2E8F0' : '#BBF7D0'}
+              >
+                <div className="flex items-center gap-2 text-[12.5px] font-bold text-[#0F172A]">
+                  <FlaskConical
+                    className={`w-4 h-4 shrink-0 ${
+                      activePlan.plan.acceptance_mode === 'no_dev' ? 'text-[#64748B]' : 'text-[#16A34A]'
+                    }`}
+                  />
+                  <span>
+                    {activePlan.plan.acceptance_mode === 'no_dev'
+                      ? 'Nghiệm thu: Kiểm tra logic & bằng chứng (Không chạy dev)'
+                      : 'Nghiệm thu thực tế: Chạy dev + video mẫu (Carbon)'}
+                  </span>
+                </div>
+                {activePlan.plan.acceptance_scenario_vi && (
+                  <div className="text-[12.5px] text-[#334155] leading-snug">
+                    {activePlan.plan.acceptance_scenario_vi}
+                  </div>
+                )}
+              </BridgeCard>
+            )}
+
+            {activePlan.plan.raw_plan_markdown && (
+              <BridgeCard>
+                <button
+                  type="button"
+                  onClick={() => setShowRawPlanMd((v) => !v)}
+                  className="w-full flex items-center justify-between text-[12.5px] font-bold text-[#0F172A]"
+                >
+                  <span>Nội dung kế hoạch đầy đủ (Markdown)</span>
+                  {showRawPlanMd ? (
+                    <ChevronUp className="w-4 h-4 text-[#64748B]" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-[#64748B]" />
+                  )}
+                </button>
+                {showRawPlanMd && (
+                  <div className="pt-2 border-t border-[#E2E8F0]">
+                    <MarkdownView content={activePlan.plan.raw_plan_markdown} />
+                  </div>
+                )}
+              </BridgeCard>
             )}
           </div>
         )}
@@ -801,6 +882,7 @@ const MessageBubble: React.FC<{
   const store = useBridgeStore();
   const [showVi, setShowVi] = useState(false);
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
+  const [showTechDetail, setShowTechDetail] = useState(false);
 
   const fullEntry = store.expandedMessages[msg.message_uid];
   const isServerTruncated = Boolean(msg.body_truncated) && !fullEntry;
@@ -889,13 +971,8 @@ const MessageBubble: React.FC<{
     >
       <div className="w-[3.5px] shrink-0 rounded-l-[13px]" style={{ backgroundColor: accent }} />
       <div className="flex-1 min-w-0 p-3 flex flex-col gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <div
-            className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
-            style={{ backgroundColor: isError ? '#FEE2E2' : idMeta.bg }}
-          >
-            <SlotIcon slotId={msg.slot_id} size={13} color={accent} />
-          </div>
+        <div className="flex items-start gap-2 min-w-0">
+          <SlotIcon slotId={msg.slot_id} size="sm" />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1 min-w-0">
               <span className="text-[13px] font-bold text-[#0F172A] shrink-0">{idMeta.shortName}</span>
@@ -906,92 +983,232 @@ const MessageBubble: React.FC<{
                 <span className="text-[11px] text-[#64748B] truncate">· {idMeta.roleLabel}</span>
               )}
             </div>
-            <div className="flex items-center gap-2 text-[10.5px] text-[#64748B]">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] text-[#64748B]">
               <span>{msg.sent_time_label || 'Không rõ giờ'}</span>
-              {msg.streaming && <span className="text-[#2563EB] font-semibold">Đang trả lời...</span>}
+              {msg.model_badge && (
+                <span className="font-mono text-[#475569]">· {msg.model_badge}</span>
+              )}
             </div>
           </div>
+          {msg.streaming ? (
+            <StatusPill text="Đang trả lời" tone="blue" className="shrink-0" />
+          ) : msg.status_text ? (
+            <StatusPill text={msg.status_text} tone={isError ? 'red' : 'gray'} showDot={false} className="shrink-0" />
+          ) : null}
         </div>
 
-        {msg.flowcard_task_id && (
-          <button
-            type="button"
-            onClick={() => store.navigateToWorkflowStep(msg.flowcard_task_id!)}
-            className="self-start inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] text-[11px] font-semibold text-[#2563EB]"
-          >
-            <GitBranch className="w-3 h-3" />
-            {msg.flowcard_code || msg.flowcard_task_id}
-            {msg.flowcard_turn_label ? ` · ${msg.flowcard_turn_label}` : ''}
-          </button>
+        {(msg.flowcard_task_id || msg.flowcard_turn_id || msg.flowcard_step_title) && (
+          <div className="shrink-0 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-2.5 flex flex-col gap-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                {msg.flowcard_step_title && (
+                  <div className="text-[12px] font-bold text-[#0F172A] leading-snug">
+                    {msg.flowcard_step_title}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[#475569] mt-0.5">
+                  {msg.flowcard_code && (
+                    <span className="font-mono font-bold text-[#2563EB]">{msg.flowcard_code}</span>
+                  )}
+                  {msg.flowcard_turn_label && <span>· {msg.flowcard_turn_label}</span>}
+                </div>
+              </div>
+              {msg.flowcard_status_label && (
+                <StatusPill
+                  text={msg.flowcard_status_label}
+                  tone={msg.flowcard_status_tone || 'gray'}
+                  className="shrink-0"
+                />
+              )}
+            </div>
+            {(msg.flowcard_executed_at || msg.flowcard_result_at) && (
+              <div className="text-[10.5px] text-[#64748B]">
+                {msg.flowcard_executed_at && <span>Thực thi: {msg.flowcard_executed_at}</span>}
+                {msg.flowcard_executed_at && msg.flowcard_result_at && <span> · </span>}
+                {msg.flowcard_result_at && <span>Kết quả: {msg.flowcard_result_at}</span>}
+              </div>
+            )}
+            {msg.flowcard_missing_note && (
+              <div className="text-[11px] text-[#92400E] bg-[#FEF3C7] border border-[#FDE68A] rounded-lg px-2 py-1">
+                {msg.flowcard_missing_note}
+              </div>
+            )}
+            {msg.flowcard_task_id && (
+              <button
+                type="button"
+                onClick={() => store.navigateToWorkflowStep(msg.flowcard_task_id!)}
+                className="tap-scale w-full py-1.5 rounded-lg bg-white border border-[#BFDBFE] text-[11.5px] font-bold text-[#2563EB] inline-flex items-center justify-center gap-1"
+              >
+                <ArrowUpRight className="w-3.5 h-3.5" />
+                Mở lượt Flowcard
+              </button>
+            )}
+          </div>
         )}
 
-        <div className={!agentExpanded ? 'relative shrink-0 max-h-[240px] overflow-hidden' : 'shrink-0'}>
-          <MarkdownView content={display} onCopy={(t) => store.copyText(t)} />
-          {!agentExpanded && (
-            <div
-              className={`pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t ${
-                isError
-                  ? 'from-[#FEF2F2] via-[#FEF2F2]/85 to-transparent'
-                  : 'from-white via-white/85 to-transparent'
-              }`}
-            />
-          )}
-        </div>
-
-        {!agentExpanded && (isServerTruncated || isLongAgent) && (
-          <button
-            type="button"
-            disabled={loadingFull}
-            onClick={() => {
-              setUserExpanded(true);
-              if (isServerTruncated) {
-                store.fetchFullMessage(msg.slot_id, msg.message_uid, msg.id);
-              }
-            }}
-            className="w-full py-2 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB] text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5"
-          >
-            {loadingFull && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            {isServerTruncated
-              ? `Xem đầy đủ nội dung (${sizeBadge}) ▾`
-              : 'Xem đầy đủ nội dung ▾'}
-          </button>
+        {(msg.is_long_report || msg.report_summary_headline) && !msg.streaming && (
+          <div className="shrink-0 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-2.5 flex flex-col gap-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-[12.5px] font-bold text-[#0F172A] leading-snug flex-1 min-w-0">
+                {msg.report_summary_headline || 'Tóm tắt báo cáo kiểm tra'}
+              </div>
+              {msg.report_verdict_label && (
+                <StatusPill
+                  text={msg.report_verdict_label}
+                  tone={msg.report_verdict_tone || 'gray'}
+                  className="shrink-0"
+                />
+              )}
+            </div>
+            {msg.report_summary_impact && (
+              <div className="text-[12px] text-[#334155] leading-snug">{msg.report_summary_impact}</div>
+            )}
+            {msg.report_summary_action && (
+              <div className="rounded-lg bg-[#FEF3C7] border border-[#FDE68A] px-2.5 py-1.5 text-[11.5px] font-semibold text-[#92400E]">
+                👉 {msg.report_summary_action}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowTechDetail((v) => !v)}
+              className="w-full py-1.5 rounded-lg bg-white border border-[#CBD5E1] text-[11.5px] font-bold text-[#2563EB] inline-flex items-center justify-center gap-1"
+            >
+              {showTechDetail ? (
+                <>
+                  Thu gọn chi tiết kỹ thuật
+                  <ChevronUp className="w-3.5 h-3.5" />
+                </>
+              ) : (
+                <>
+                  Xem chi tiết kiểm tra (đã thu gọn)
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </>
+              )}
+            </button>
+          </div>
         )}
 
-        {agentExpanded && isLongAgent && !msg.streaming && (
-          <button
-            type="button"
-            onClick={() => setUserExpanded(false)}
-            className="self-start px-3 py-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] text-[11.5px] font-bold"
-          >
-            Thu gọn nội dung ▴
-          </button>
+        {(!(msg.is_long_report || msg.report_summary_headline) || showTechDetail || msg.streaming) && (
+          <>
+            <div className={!agentExpanded ? 'relative shrink-0 max-h-[240px] overflow-hidden' : 'shrink-0'}>
+              <MarkdownView content={display} onCopy={(t) => store.copyText(t)} />
+              {!agentExpanded && (
+                <div
+                  className={`pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t ${
+                    isError
+                      ? 'from-[#FEF2F2] via-[#FEF2F2]/85 to-transparent'
+                      : 'from-white via-white/85 to-transparent'
+                  }`}
+                />
+              )}
+            </div>
+
+            {!agentExpanded && (isServerTruncated || isLongAgent) && (
+              <button
+                type="button"
+                disabled={loadingFull}
+                onClick={() => {
+                  setUserExpanded(true);
+                  if (isServerTruncated) {
+                    store.fetchFullMessage(msg.slot_id, msg.message_uid, msg.id);
+                  }
+                }}
+                className="w-full py-2 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB] text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                {loadingFull && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {isServerTruncated
+                  ? `Xem đầy đủ nội dung (${sizeBadge}) ▾`
+                  : 'Xem đầy đủ nội dung ▾'}
+              </button>
+            )}
+
+            {agentExpanded && isLongAgent && !msg.streaming && (
+              <button
+                type="button"
+                onClick={() => setUserExpanded(false)}
+                className="self-start px-3 py-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] text-[11.5px] font-bold"
+              >
+                Thu gọn nội dung ▴
+              </button>
+            )}
+          </>
         )}
 
         {msg.plan_card && (
-          <button
-            type="button"
-            onClick={() => onOpenPlan(msg.plan_card!, msg)}
-            className="w-full text-left p-3 rounded-xl border flex flex-col gap-1.5"
+          <div
+            className="shrink-0 w-full rounded-xl border p-3 flex flex-col gap-2"
             style={{
-              backgroundColor: msg.plan_card.linked_task_id ? '#F0FDF4' : '#FEF3C7',
-              borderColor: msg.plan_card.linked_task_id ? '#BBF7D0' : '#FDE68A',
+              backgroundColor: msg.plan_card.linked_task_id ? '#F0FDF4' : '#F8FAFC',
+              borderColor: msg.plan_card.linked_task_id ? '#BBF7D0' : '#BFDBFE',
             }}
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[12.5px] font-bold text-[#0F172A] truncate">
-                {msg.plan_card.title}
-              </span>
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                <div
+                  className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5"
+                  style={{
+                    backgroundColor: msg.plan_card.linked_task_id ? '#DCFCE7' : '#DBEAFE',
+                    color: msg.plan_card.linked_task_id ? '#15803D' : '#2563EB',
+                  }}
+                >
+                  <FileText className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-bold text-[#0F172A] leading-snug">
+                    {msg.plan_card.display_title || msg.plan_card.title}
+                  </div>
+                  <div className="text-[11px] text-[#64748B] mt-0.5">
+                    {msg.plan_card.steps_summary.length} bước · Phạm vi {msg.plan_card.target_paths.length} tệp
+                  </div>
+                </div>
+              </div>
               <StatusPill
-                text={msg.plan_card.linked_task_id ? `Đã duyệt · ${msg.plan_card.linked_task_id}` : 'Chờ duyệt'}
+                text={msg.plan_card.linked_task_id ? 'Đã tạo quy trình' : 'Chờ phê duyệt'}
                 tone={msg.plan_card.linked_task_id ? 'green' : 'amber'}
-                showDot={false}
+                className="shrink-0"
               />
             </div>
-            <div className="text-[11.5px] text-[#475569] line-clamp-2">{msg.plan_card.objective}</div>
-            <div className="text-[11.5px] font-bold text-[#2563EB]">
-              {msg.plan_card.linked_task_id ? 'Mở quy trình ›' : 'Xem chi tiết & Duyệt bắt đầu ›'}
-            </div>
-          </button>
+
+            {msg.plan_card.objective && (
+              <div className="text-[12px] text-[#334155] line-clamp-2 leading-snug">
+                {msg.plan_card.objective}
+              </div>
+            )}
+
+            {!msg.plan_card.is_valid && msg.plan_card.validation_warning && (
+              <div className="text-[11px] font-semibold text-[#92400E] bg-[#FEF3C7] border border-[#FDE68A] rounded-lg px-2 py-1">
+                ⚠️ {msg.plan_card.validation_warning}
+              </div>
+            )}
+
+            {msg.plan_card.linked_task_id ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onOpenPlan(msg.plan_card!, msg)}
+                  className="flex-1 py-2 rounded-xl bg-white border border-[#CBD5E1] text-[12px] font-bold text-[#0F172A]"
+                >
+                  Xem kế hoạch
+                </button>
+                <button
+                  type="button"
+                  onClick={() => store.navigateToWorkflowStep(msg.plan_card!.linked_task_id)}
+                  className="flex-1 py-2 rounded-xl bg-[#16A34A] text-white text-[12px] font-bold inline-flex items-center justify-center gap-1"
+                >
+                  Mở {msg.plan_card.linked_task_id}
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onOpenPlan(msg.plan_card!, msg)}
+                className="tap-scale w-full py-2.5 rounded-xl bg-[#2563EB] text-white text-[12.5px] font-bold"
+              >
+                Xem chi tiết &amp; Phê duyệt
+              </button>
+            )}
+          </div>
         )}
 
         <div className="flex items-center gap-3 pt-0.5 text-[11.5px] font-semibold text-[#475569]">

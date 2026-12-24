@@ -1,20 +1,29 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCheck, CheckCircle2, ChevronRight } from 'lucide-react';
+import { CheckCheck, CheckCircle2, ChevronRight, Settings } from 'lucide-react';
 import type { BridgeNotificationItem } from '../core/notificationStore';
 import { useBridgeStore } from '../core/syncStore';
 import { formatShortTime } from '../core/theme';
-import { BottomSheet, BridgeCard, BusyButton, EmptyStateCard, NotifGlyph, StatusPill } from './UiAtoms';
+import { BottomSheet, BridgeCard, BusyButton, EmptyStateCard, NotifGlyph, SearchInputBar, StatusPill } from './UiAtoms';
 
 export const NotificationsCenterSheet: React.FC = () => {
   const store = useBridgeStore();
   const [filter, setFilter] = useState<'all' | 'pending' | 'unread'>('all');
+  const [search, setSearch] = useState('');
   const [detail, setDetail] = useState<BridgeNotificationItem | null>(null);
 
   const list = useMemo(() => {
-    if (filter === 'pending') return store.notifications.filter((n) => n.resolution === 'pendingAction');
-    if (filter === 'unread') return store.notifications.filter((n) => !n.isRead);
-    return store.notifications;
-  }, [store.notifications, filter]);
+    const q = search.trim().toLowerCase();
+    return store.notifications.filter((n) => {
+      if (filter === 'pending' && n.resolution !== 'pendingAction') return false;
+      if (filter === 'unread' && n.isRead) return false;
+      if (!q) return true;
+      return (
+        n.title.toLowerCase().includes(q) ||
+        n.body.toLowerCase().includes(q) ||
+        (n.targetTaskId || '').toLowerCase().includes(q)
+      );
+    });
+  }, [store.notifications, filter, search]);
 
   const jumpToItem = (item: BridgeNotificationItem) => {
     store.markNotifRead(item.id);
@@ -103,6 +112,12 @@ export const NotificationsCenterSheet: React.FC = () => {
         </div>
       ) : (
         <>
+          <SearchInputBar
+            value={search}
+            onChange={setSearch}
+            placeholder="Tìm thông báo, mã TASK hoặc nội dung..."
+          />
+
           <div className="flex items-center gap-2">
             <div className="flex gap-1.5 flex-1 overflow-x-auto no-scrollbar">
               {[
@@ -124,6 +139,14 @@ export const NotificationsCenterSheet: React.FC = () => {
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              aria-label="Cài đặt thông báo"
+              onClick={() => store.openSettingsPage('notifications')}
+              className="w-8 h-8 rounded-full bg-white border border-[#E2E8F0] flex items-center justify-center text-[#475569] shrink-0"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
             {store.unreadCount > 0 && (
               <button
                 type="button"
@@ -161,7 +184,10 @@ export const NotificationsCenterSheet: React.FC = () => {
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[13.5px] font-bold text-[#0F172A] truncate">{item.title}</span>
+                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                        {!item.isRead && <span className="w-2 h-2 rounded-full bg-[#2563EB] shrink-0" />}
+                        <span className="text-[13.5px] font-bold text-[#0F172A] truncate">{item.title}</span>
+                      </span>
                       <span className="text-[10.5px] text-[#64748B] whitespace-nowrap shrink-0">
                         {formatShortTime(item.createdAtMs)}
                       </span>
@@ -169,7 +195,7 @@ export const NotificationsCenterSheet: React.FC = () => {
                     {item.body && (
                       <div className="text-[12px] text-[#475569] line-clamp-2 mt-0.5">{item.body}</div>
                     )}
-                    <div className="flex items-center gap-1.5 mt-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                       {item.resolution === 'pendingAction' && <StatusPill text="Cần xử lý" tone="amber" />}
                       {item.resolution === 'resolvedOnPC' && <StatusPill text="Đã xử lý từ PC" tone="green" showDot={false} />}
                       {item.level === 'N1' && <StatusPill text="Trong app" tone="gray" showDot={false} />}
