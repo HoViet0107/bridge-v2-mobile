@@ -530,6 +530,19 @@ describe('Bridge V2 Mobile Web PWA 5-tab UI', () => {
       };
     });
     vi.stubGlobal('fetch', fetchMock);
+    // Node 22 provides built-in WebSocket; stub it so jsdom does not hit ECONNREFUSED on 127.0.0.1:47821
+    // and flip connectionBadge to 'reconnecting' mid-test on Linux CI.
+    class FakeWebSocket {
+      static OPEN = 1;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      send() {}
+      close() {}
+    }
+    vi.stubGlobal('WebSocket', FakeWebSocket);
 
     window.history.replaceState({}, '', '/?page=1');
     render(<App />);
@@ -547,7 +560,9 @@ describe('Bridge V2 Mobile Web PWA 5-tab UI', () => {
     expect(commitInput.tagName).toBe('TEXTAREA');
 
     // Open PermissionChecklistSheet and tap primary approve button
-    fireEvent.click(screen.getByRole('button', { name: /Xem yêu cầu & Xử lý quyền \(1\)/i }));
+    const openPermBtn = screen.getByRole('button', { name: /Xem yêu cầu & Xử lý quyền \(1\)/i });
+    await waitFor(() => expect(openPermBtn).not.toBeDisabled());
+    fireEvent.click(openPermBtn);
     expect(screen.getByText(/Yêu cầu quyền đang chờ/i)).toBeInTheDocument();
 
     await act(async () => {
