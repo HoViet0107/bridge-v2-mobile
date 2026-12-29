@@ -57,9 +57,10 @@ async function prepareChatImageBlob(
       return '';
     }
   };
+  // V4.0 §15.1: Preserve exact original image bytes when <= 8 MB so evidence isn't silently degraded!
   if (
+    file.size <= MAX_CHAT_IMAGE_BYTES ||
     mime === 'image/gif' ||
-    (mime === 'image/png' && file.size <= 450 * 1024) ||
     typeof document === 'undefined' ||
     typeof Image === 'undefined'
   ) {
@@ -778,11 +779,13 @@ const InteractionThreadView: React.FC<{
         </div>
       ) : (
         <div className="bg-white border-t border-[#E2E8F0] pt-2 px-3 pb-2.5 flex flex-col gap-2 safe-pb w-full max-w-full min-w-0">
-          <div className="grid grid-cols-3 gap-1.5 w-full">
+          <div className="flex flex-wrap gap-1.5 w-full">
             {[
               { id: 'exchange' as const, label: 'Trao đổi' },
               { id: 'survey' as const, label: 'Khảo sát' },
+              { id: 'quality_check' as const, label: 'Kiểm tra' },
               { id: 'plan' as const, label: 'Lập kế hoạch' },
+              { id: 'adjust_plan' as const, label: 'Điều chỉnh' },
             ].map((m) => (
               <button
                 key={m.id}
@@ -794,7 +797,7 @@ const InteractionThreadView: React.FC<{
                     void store.dispatchCommand('survey_target', 'v31_set_survey_target', { survey_target: 'auto' }, { successToast: '' });
                   }
                 }}
-                className={`min-w-0 px-1.5 py-1.5 rounded-full text-[11.5px] font-bold border whitespace-nowrap truncate text-center ${
+                className={`min-w-0 px-2.5 py-1.5 rounded-full text-[11px] font-bold border whitespace-nowrap truncate text-center ${
                   store.chatMode === m.id
                     ? 'bg-[#2563EB] text-white border-[#2563EB]'
                     : 'bg-[#F1F5F9] text-[#0F172A] border-[#E2E8F0]'

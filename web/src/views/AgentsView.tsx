@@ -76,6 +76,25 @@ export const AgentsView: React.FC = () => {
           />
         ) : (
           <>
+            {store.state.v4_capabilities && (
+              <BridgeCard bg="#F8FBFF" border="#BFDBFE">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <div className="text-[12.5px] font-bold text-[#1E3A8A]">Năng lực Host (V4.0)</div>
+                  <StatusPill
+                    text={store.state.v4_capabilities.desktop_gui_interactive ? 'GUI sẵn sàng' : 'Không có GUI'}
+                    tone={store.state.v4_capabilities.desktop_gui_interactive ? 'green' : 'amber'}
+                  />
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[11px] text-[#334155]">
+                  <div>Sol: <b>{store.state.v4_capabilities.codex_sol_available ? 'sẵn sàng' : 'chưa có'}</b></div>
+                  <div>Luna Low: <b>{store.state.v4_capabilities.codex_luna_available ? 'sẵn sàng' : 'chưa có'}</b></div>
+                  <div>Helium: <b>{store.state.v4_capabilities.agy_helium_available ? 'sẵn sàng' : 'chưa có'}</b></div>
+                  <div>Neon: <b>{store.state.v4_capabilities.agy_neon_available ? 'sẵn sàng' : 'chưa có'}</b></div>
+                  <div>Hydragon: <b>{store.state.v4_capabilities.agy_hydragon_available ? 'sẵn sàng' : 'chưa có'}</b></div>
+                  <div>Carbon: <b>{store.state.v4_capabilities.agy_carbon_available ? 'sẵn sàng' : 'chưa có'}</b></div>
+                </div>
+              </BridgeCard>
+            )}
             {attentionSlot && (
               <button
                 type="button"

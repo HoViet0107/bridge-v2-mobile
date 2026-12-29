@@ -542,6 +542,32 @@ const WorkflowDetailTimeline: React.FC<{ taskId: string; onBack: () => void }> =
                 />
               ))}
             </div>
+            {((store.state.v4_agent_messages && store.state.v4_agent_messages.length > 0) ||
+              (store.state.v4_delegations && store.state.v4_delegations.length > 0)) && (
+              <BridgeCard bg="#F8FBFF" border="#BFDBFE">
+                <div className="text-[12.5px] font-bold text-[#1E3A8A] mb-1.5">
+                  Hoạt động nhóm &amp; Ủy quyền (V4.0)
+                </div>
+                {(store.state.v4_delegations || [])
+                  .filter((d) => !wf.active_task_id || d.task_id === wf.active_task_id)
+                  .slice(0, 2)
+                  .map((d) => (
+                    <div key={d.delegation_id} className="text-[11px] text-[#1E40AF] mb-1">
+                      Ủy quyền: <b>{d.delegation_id}</b> (rev {d.revision}) · {d.status}
+                    </div>
+                  ))}
+                <div className="flex flex-col gap-1 max-h-[180px] overflow-y-auto">
+                  {(store.state.v4_agent_messages || [])
+                    .filter((m) => !wf.active_task_id || !m.task_id || m.task_id === wf.active_task_id)
+                    .slice(0, 8)
+                    .map((m) => (
+                      <div key={m.message_id} className="text-[11px] text-[#334155] border-t border-[#E2E8F0] pt-1">
+                        <b>{m.sender}</b> → <b>{m.recipient}</b> [{m.kind}]: {m.summary}
+                      </div>
+                    ))}
+                </div>
+              </BridgeCard>
+            )}
           </>
         )}
       </div>
@@ -1220,6 +1246,43 @@ const StepFlowcard: React.FC<{
               />
               <div className="grid grid-cols-2 gap-2">
                 <BusyButton title="Điều chỉnh KH" variant="outline" disabled={!store.isConnectedToPc} onClick={onOpenAdjust} />
+                <BusyButton
+                  title="Tạm dừng"
+                  variant="amber"
+                  isBusy={store.isActionBusy(`sl_pau_${step.task_id}`)}
+                  disabled={!store.isConnectedToPc}
+                  onClick={() =>
+                    void store.dispatchCommand(`sl_pau_${step.task_id}`, 'streamlined_pause', {
+                      task_id: step.task_id,
+                    })
+                  }
+                />
+              </div>
+            </div>
+          )}
+
+          {!isScopeSavedReady && !step.counts_as_passed && step.blocker_case === 'condition_blocked' && (
+            <div className="flex flex-col gap-2">
+              <BusyButton
+                title="Kiểm tra lại điều kiện & Tiếp tục"
+                variant="primary"
+                isBusy={store.isActionBusy(`sl_chk_${step.task_id}`)}
+                disabled={!store.isConnectedToPc}
+                fullWidth
+                onClick={() =>
+                  void store.dispatchCommand(`sl_chk_${step.task_id}`, 'streamlined_recheck_condition', {
+                    task_id: step.task_id,
+                  })
+                }
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <BusyButton
+                  title="Điều chỉnh kế hoạch"
+                  variant="outline"
+                  isBusy={false}
+                  disabled={!store.isConnectedToPc}
+                  onClick={() => onOpenAdjust()}
+                />
                 <BusyButton
                   title="Tạm dừng"
                   variant="amber"

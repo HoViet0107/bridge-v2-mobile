@@ -203,8 +203,8 @@ export interface BridgeStoreContextValue {
   setSelectedSettingsPage: (pageId: string | null) => void;
   openSettingsPage: (pageId: string) => void;
   copiedKey: string;
-  chatMode: 'exchange' | 'survey' | 'plan';
-  setChatMode: (m: 'exchange' | 'survey' | 'plan') => void;
+  chatMode: 'exchange' | 'survey' | 'quality_check' | 'plan' | 'adjust_plan';
+  setChatMode: (m: 'exchange' | 'survey' | 'quality_check' | 'plan' | 'adjust_plan') => void;
   surveyTarget: 'auto' | 'hydrogen' | 'helium';
   setSurveyTarget: (t: 'auto' | 'hydrogen' | 'helium') => void;
   showPairingSheet: boolean;
@@ -300,7 +300,7 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
   const [selectedSettingsPage, setSelectedSettingsPage] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string>('');
-  const [chatMode, setChatMode] = useState<'exchange' | 'survey' | 'plan'>('exchange');
+  const [chatMode, setChatMode] = useState<'exchange' | 'survey' | 'quality_check' | 'plan' | 'adjust_plan'>('exchange');
   const [surveyTarget, setSurveyTarget] = useState<'auto' | 'hydrogen' | 'helium'>('auto');
   const [showPairingSheet, setShowPairingSheet] = useState<boolean>(false);
   const [showProjectSheet, setShowProjectSheet] = useState<boolean>(false);
@@ -378,7 +378,7 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
     const payload: ToastPayload = typeof t === 'string' ? { message: t, tone } : t;
     if (!payload.message) return;
     setToast(payload);
-    const secs = Math.max(2, Math.min(12, stateRef.current.settings.toast_duration_secs || 5));
+    const secs = Math.max(2, Math.min(12, stateRef.current.settings.toast_duration_secs || 6));
     toastTimerRef.current = window.setTimeout(() => {
       if (mountedRef.current) setToast(null);
     }, secs * 1000);
@@ -450,7 +450,7 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
           setActiveBanner(null);
           const next = bannerQueueRef.current.shift();
           if (next) present(next);
-        }, 5500);
+        }, 6000);
       }
     };
     setActiveBanner((cur) => {
@@ -938,7 +938,10 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
           body: JSON.stringify({
             nonce,
             pin,
-            device_name: 'iPhone · Web PWA',
+            device_name:
+              typeof window !== 'undefined' && window.innerWidth >= 1024
+                ? 'Desktop · Web'
+                : 'Mobile · Web PWA',
           }),
         });
         const latency = Math.max(1, Math.round(performance.now() - t0));
@@ -1131,7 +1134,10 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
             auth_mode: 'password',
             pc_id: derived.pcId,
             auth_proof: derived.passAuthProof,
-            device_name: 'iPhone · Web PWA',
+            device_name:
+              typeof window !== 'undefined' && window.innerWidth >= 1024
+                ? 'Desktop · Web'
+                : 'Mobile · Web PWA',
           }),
         });
         const latency = Math.max(1, Math.round(performance.now() - t0));
@@ -1652,7 +1658,50 @@ function humanizeCommandError(raw: string): string {
         if (mountedRef.current) startWebSocket();
       });
     }
+    let lastUserInputAt = 0;
+    const markUserInput = () => {
+      lastUserInputAt = Date.now();
+    };
+    const sendPresenceHeartbeat = () => {
+      if (!mountedRef.current || !endpointRef.current) return;
+      const visible = document.visibilityState === 'visible';
+      const focused = typeof document.hasFocus === 'function' ? document.hasFocus() : false;
+      const payload = {
+        type: 'presence',
+        surface: 'web',
+        visible,
+        focused,
+        last_input_ms: lastUserInputAt,
+      };
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        try {
+          wsRef.current.send(JSON.stringify(payload));
+          return;
+        } catch {
+          // fallback to HTTP below
+        }
+      }
+      const ep = endpointRef.current;
+      if (!ep?.token) return;
+      const scheme = ep.scheme || 'http';
+      const base =
+        scheme === 'https' && (ep.port === 443 || ep.port <= 0)
+          ? `https://${ep.host}`
+          : `${scheme}://${ep.host}:${ep.port}`;
+      const hdrs: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ep.token}`,
+      };
+      if (ep.tunnelKey) hdrs['X-Bridge-Tunnel-Key'] = ep.tunnelKey;
+      void fetch(`${base}/api/v1/presence`, {
+        method: 'POST',
+        headers: hdrs,
+        body: JSON.stringify(payload),
+      }).catch(() => {});
+    };
+    const presenceTimer = window.setInterval(sendPresenceHeartbeat, 8000);
     const onVis = () => {
+      sendPresenceHeartbeat();
       if (document.visibilityState === 'visible' && endpointRef.current) {
         reconnectAttemptRef.current = 0;
         void fetchDeltaCatchUp(false);
@@ -1714,13 +1763,18 @@ function humanizeCommandError(raw: string): string {
     window.addEventListener('focus', onVis);
     window.addEventListener('pageshow', onVis);
     window.addEventListener('online', onOnline);
+    window.addEventListener('pointerdown', markUserInput, { passive: true });
+    window.addEventListener('keydown', markUserInput, { passive: true });
     return () => {
       mountedRef.current = false;
       window.clearInterval(watchdogTimer);
+      window.clearInterval(presenceTimer);
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('focus', onVis);
       window.removeEventListener('pageshow', onVis);
       window.removeEventListener('online', onOnline);
+      window.removeEventListener('pointerdown', markUserInput);
+      window.removeEventListener('keydown', markUserInput);
       stopWebSocket();
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       if (copyKeyTimerRef.current) window.clearTimeout(copyKeyTimerRef.current);

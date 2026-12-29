@@ -607,6 +607,51 @@ export interface MobileSyncStateDto {
   v31_mode_suggestion: string;
   v31_survey_target: string;
   group_history_has_more?: boolean;
+  // V4.0 additive fields
+  v4_capabilities?: V4HostCapabilitiesDto;
+  v4_agent_messages?: V4AgentMessageDto[];
+  v4_delegations?: V4DelegationDto[];
+}
+
+export interface V4HostCapabilitiesDto {
+  probed_at?: string;
+  codex_available?: boolean;
+  codex_version?: string;
+  codex_sol_available?: boolean;
+  codex_luna_available?: boolean;
+  codex_image_input?: boolean;
+  agy_available?: boolean;
+  agy_version?: string;
+  agy_helium_available?: boolean;
+  agy_neon_available?: boolean;
+  agy_hydragon_available?: boolean;
+  agy_carbon_available?: boolean;
+  agy_image_input?: boolean;
+  desktop_gui_interactive?: boolean;
+  notes?: string[];
+}
+
+export interface V4AgentMessageDto {
+  message_id: string;
+  task_id?: string;
+  step_id?: string;
+  sender: string;
+  recipient: string;
+  kind: string;
+  summary: string;
+  body?: string;
+  context_revision?: number;
+  delivery_state?: string;
+  sent_at?: string;
+}
+
+export interface V4DelegationDto {
+  delegation_id: string;
+  task_id: string;
+  goal_summary?: string;
+  status: string;
+  revision: number;
+  updated_at?: string;
 }
 
 export const EMPTY_STATE: MobileSyncStateDto = {
@@ -758,5 +803,8 @@ export function normalizeState(raw: Partial<MobileSyncStateDto> | null | undefin
     v31_mode_suggestion: typeof raw.v31_mode_suggestion === 'string' ? raw.v31_mode_suggestion : '',
     v31_survey_target: typeof raw.v31_survey_target === 'string' ? raw.v31_survey_target : 'auto',
     group_history_has_more: Boolean(raw.group_history_has_more),
+    v4_capabilities: raw.v4_capabilities && typeof raw.v4_capabilities === 'object' ? raw.v4_capabilities : undefined,
+    v4_agent_messages: Array.isArray(raw.v4_agent_messages) ? raw.v4_agent_messages : [],
+    v4_delegations: Array.isArray(raw.v4_delegations) ? raw.v4_delegations : [],
   };
 }

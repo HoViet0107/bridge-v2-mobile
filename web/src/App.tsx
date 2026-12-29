@@ -23,6 +23,14 @@ const A2HS_DISMISS_KEY = 'bridge_pwa_a2hs_dismissed_v1';
 
 const AppShell: React.FC = () => {
   const store = useBridgeStore();
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 1024 : false,
+  );
+  React.useEffect(() => {
+    const onResize = () => setIsDesktop(window.innerWidth > 1024);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const [showA2hsTip, setShowA2hsTip] = useState<boolean>(() => {
     try {
       const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
@@ -43,7 +51,48 @@ const AppShell: React.FC = () => {
     (store.selectedTab === 4 && Boolean(store.selectedSettingsPage));
 
   return (
-    <div className="h-[100dvh] w-full max-w-[600px] mx-auto flex flex-col bg-[#F7F8FA] relative overflow-hidden shadow-sm">
+    <div className="h-[100dvh] w-full flex flex-col lg:flex-row bg-[#F7F8FA] relative overflow-hidden">
+      {/* Desktop/Laptop Persistent Left Sidebar (V4.0 responsive >= 1024px) */}
+      {isDesktop && (
+      <aside className="flex flex-col w-[216px] shrink-0 bg-white border-r border-[#E2E8F0]">
+        <div className="h-[54px] px-4 flex items-center gap-2.5 border-b border-[#E2E8F0]">
+          <div className="w-7 h-7 rounded-lg bg-[#2563EB] text-white font-bold text-[12px] flex items-center justify-center">
+            B2
+          </div>
+          <div className="min-w-0">
+            <div className="text-[13.5px] font-bold text-[#0F172A] leading-tight truncate">Bridge V2</div>
+            <div className="text-[10px] text-[#64748B] truncate">V4.0 · GPT-6.2 Sol</div>
+          </div>
+        </div>
+        <nav className="flex-1 p-2.5 space-y-1">
+          {TABS.map((t) => {
+            const Icon = t.icon;
+            const active = store.selectedTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => store.setSelectedTab(t.id)}
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13px] transition-colors ${
+                  active
+                    ? 'bg-[#EFF6FF] text-[#2563EB] font-bold border border-[#BFDBFE]'
+                    : 'text-[#475569] hover:bg-[#F1F5F9] font-medium'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" strokeWidth={active ? 2.4 : 1.9} />
+                <span className="truncate">{t.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+        <div className="p-3 border-t border-[#E2E8F0] text-[10.5px] text-[#64748B]">
+          {store.endpoint ? 'Đã ghép nối PC host' : 'Chưa kết nối PC host'}
+        </div>
+      </aside>
+      )}
+
+      {/* Main Content Shell (full width on desktop, compact 600px friendly on phone) */}
+      <div className="flex-1 min-w-0 h-full flex flex-col lg:max-w-none max-w-[600px] w-full mx-auto lg:mx-0 overflow-hidden shadow-sm lg:shadow-none">
       {/* Main Tab Body */}
       <main className="flex-1 min-h-0 min-w-0 w-full max-w-full overflow-x-hidden flex flex-col">
         {store.selectedTab === 0 && <InteractionView />}
@@ -77,8 +126,8 @@ const AppShell: React.FC = () => {
         </div>
       )}
 
-      {/* Uniform 5-Tab Bottom Bar */}
-      {!hideTabBar && (
+      {/* Uniform 5-Tab Bottom Bar (mobile/tablet only; desktop uses left sidebar) */}
+      {!isDesktop && !hideTabBar && (
         <nav className="bg-white/95 backdrop-blur-md border-t border-[#E2E8F0] safe-pb shrink-0">
           <div className="grid grid-cols-5 h-[58px]">
             {TABS.map((t) => {
@@ -172,6 +221,7 @@ const AppShell: React.FC = () => {
       <PairingModal />
       <ProjectSelectorSheet />
       <NotificationsCenterSheet />
+      </div>
     </div>
   );
 };
