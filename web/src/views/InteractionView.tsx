@@ -989,6 +989,20 @@ const InteractionThreadView: React.FC<{
               ref={composerRef}
               value={draft}
               onChange={(e) => store.setDraft(channelId, e.target.value)}
+              onDragOver={(e) => {
+                if (e.dataTransfer?.types?.includes('Files')) {
+                  e.preventDefault();
+                }
+              }}
+              onDrop={(e) => {
+                const dropped = Array.from(e.dataTransfer?.files ?? []).filter((f) =>
+                  f.type.startsWith('image/'),
+                );
+                if (dropped.length > 0) {
+                  e.preventDefault();
+                  void handleFilesSelected(dropped);
+                }
+              }}
               onPaste={(e) => {
                 const files: File[] = [];
                 for (const item of Array.from(e.clipboardData?.items ?? [])) {
@@ -1004,9 +1018,13 @@ const InteractionThreadView: React.FC<{
               rows={1}
               placeholder={
                 store.chatMode === 'plan'
-                  ? `Mô tả yêu cầu để ${coordName} lập kế hoạch...`
+                  ? `Mô tả mục tiêu để ${coordName} lập kế hoạch...`
                   : store.chatMode === 'survey'
-                  ? 'Nhập nội dung để Hydrogen / Helium khảo sát...'
+                  ? 'Nhập nội dung để Helium / Hydrogen khảo sát...'
+                  : store.chatMode === 'quality_check'
+                  ? 'Mô tả phạm vi cần Carbon + Sol kiểm tra chất lượng / bảo mật (chỉ đọc)...'
+                  : store.chatMode === 'adjust_plan'
+                  ? 'Mô tả điều chỉnh cho quy trình hiện tại (giữ nguyên các bước đã đạt)...'
                   : `Trao đổi với ${coordName}...`
               }
               className="flex-1 min-w-0 max-h-[120px] min-h-[40px] rounded-[20px] bg-[#F1F5F9] border border-[#E2E8F0] px-3.5 py-2.5 text-[14px] leading-snug focus:outline-none focus:border-[#2563EB] resize-none"

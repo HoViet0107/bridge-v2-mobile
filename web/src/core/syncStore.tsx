@@ -442,16 +442,17 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const enqueueBanners = useCallback((incoming: NotificationBannerPayload[]) => {
     if (incoming.length === 0) return;
+    // V4.0 §14: Auto-dismiss ALL in-app banner variants (including decisionRequired/criticalAlert)
+    // after 6000ms while preserving pending actions in the durable notification inbox & Flowcard!
+    const ttlMs = 6000;
     const present = (b: NotificationBannerPayload) => {
       if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
       setActiveBanner(b);
-      if (b.variant !== 'decisionRequired' && b.variant !== 'criticalAlert') {
-        bannerTimerRef.current = window.setTimeout(() => {
-          setActiveBanner(null);
-          const next = bannerQueueRef.current.shift();
-          if (next) present(next);
-        }, 6000);
-      }
+      bannerTimerRef.current = window.setTimeout(() => {
+        setActiveBanner(null);
+        const next = bannerQueueRef.current.shift();
+        if (next) present(next);
+      }, ttlMs);
     };
     setActiveBanner((cur) => {
       if (!cur) {
@@ -472,10 +473,10 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
     const next = bannerQueueRef.current.shift() ?? null;
     setActiveBanner(next);
-    if (next && next.variant !== 'decisionRequired' && next.variant !== 'criticalAlert') {
+    if (next) {
       bannerTimerRef.current = window.setTimeout(() => {
         dismissBanner();
-      }, 5500);
+      }, 6000);
     }
   }, []);
 
@@ -684,7 +685,9 @@ export const BridgeStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
         notifRef.current = result.items;
         setNotifications(result.items);
         saveStoredNotifications(result.items);
-        if (result.banners.length > 0) enqueueBanners(result.banners);
+        if (result.banners.length > 0 && document.visibilityState === 'visible') {
+          enqueueBanners(result.banners);
+        }
       }
 
       if (env.state) {
@@ -1662,10 +1665,11 @@ function humanizeCommandError(raw: string): string {
     const markUserInput = () => {
       lastUserInputAt = Date.now();
     };
-    const sendPresenceHeartbeat = () => {
+    const sendPresenceHeartbeat = (override?: { visible?: boolean; focused?: boolean }) => {
       if (!mountedRef.current || !endpointRef.current) return;
-      const visible = document.visibilityState === 'visible';
-      const focused = typeof document.hasFocus === 'function' ? document.hasFocus() : false;
+      const visible = override?.visible ?? (document.visibilityState === 'visible');
+      const focused =
+        override?.focused ?? (typeof document.hasFocus === 'function' ? document.hasFocus() : false);
       const payload = {
         type: 'presence',
         surface: 'web',
@@ -1759,8 +1763,16 @@ function humanizeCommandError(raw: string): string {
         startWebSocket();
       }
     }, 1800);
+    const onBlur = () => {
+      sendPresenceHeartbeat({ focused: false });
+    };
+    const onPageHide = () => {
+      sendPresenceHeartbeat({ visible: false, focused: false });
+    };
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('focus', onVis);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('pagehide', onPageHide);
     window.addEventListener('pageshow', onVis);
     window.addEventListener('online', onOnline);
     window.addEventListener('pointerdown', markUserInput, { passive: true });
@@ -1771,6 +1783,8 @@ function humanizeCommandError(raw: string): string {
       window.clearInterval(presenceTimer);
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('focus', onVis);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('pageshow', onVis);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('pointerdown', markUserInput);

@@ -276,7 +276,7 @@ const WorkflowSummaryCard: React.FC<{
               className="h-full rounded-full"
               style={{
                 width: `${pct}%`,
-                backgroundColor: accepted || allDone ? '#16A34A' : attentionCount > 0 ? '#D97706' : '#2563EB',
+                backgroundColor: accepted ? '#16A34A' : attentionCount > 0 ? '#D97706' : '#2563EB',
               }}
             />
           </div>
@@ -676,6 +676,10 @@ const WorkflowAcceptanceCard: React.FC<{ acc: MobileWorkflowAcceptanceDto }> = (
               ? 'Đang kiểm thử...'
               : acc.status === 'passed'
               ? 'Đạt kiểm thử'
+              : acc.status === 'blocked'
+              ? 'Bị chặn'
+              : acc.status === 'needs_review'
+              ? 'Cần xem lại'
               : acc.status === 'failed'
               ? 'Chưa đạt'
               : 'Sẵn sàng'
@@ -698,7 +702,7 @@ const WorkflowAcceptanceCard: React.FC<{ acc: MobileWorkflowAcceptanceDto }> = (
                 <button
                   key={v.video_id}
                   type="button"
-                  disabled={!store.isConnectedToPc || busyRun}
+                  disabled={!store.isConnectedToPc || busyRun || acc.status === 'failed' || acc.status === 'running'}
                   onClick={() =>
                     void store.dispatchCommand(
                       `sel_vid_${acc.root_task_id}`,
@@ -810,7 +814,7 @@ const WorkflowAcceptanceCard: React.FC<{ acc: MobileWorkflowAcceptanceDto }> = (
             icon={<CheckCircle2 className="w-4 h-4" />}
             variant={acc.status === 'passed' || acc.acceptance_mode === 'no_dev' ? 'emerald' : 'outline'}
             isBusy={busyConfirm}
-            disabled={!store.isConnectedToPc || busyRun}
+            disabled={!store.isConnectedToPc || busyRun || acc.status === 'failed' || acc.status === 'running'}
             fullWidth
             onClick={() =>
               void store.dispatchCommand(
@@ -2333,7 +2337,7 @@ const FlowcardDetailSheet: React.FC<{
                 `ask_fc_${liveStep.task_id}`,
                 'v31_ask_codex_step',
                 {
-                  workflow_id: store.state.workflows.active_task_id,
+                  workflow_id: liveStep.task_id,
                   step_id: liveStep.task_id,
                   question: question.trim(),
                 },
@@ -2363,7 +2367,7 @@ const FlowcardDetailSheet: React.FC<{
               void store.dispatchCommand(
                 `rec_fc_${liveStep.task_id}`,
                 'v31_recheck_step',
-                { workflow_id: store.state.workflows.active_task_id, step_id: liveStep.task_id },
+                { workflow_id: liveStep.task_id, step_id: liveStep.task_id },
                 {
                   successToast: '',
                   onResponse: (resp) => {
@@ -2382,7 +2386,7 @@ const FlowcardDetailSheet: React.FC<{
               void store.dispatchCommand(
                 `rca_fc_${liveStep.task_id}`,
                 'v31_analyze_rca',
-                { workflow_id: store.state.workflows.active_task_id, step_id: liveStep.task_id },
+                { workflow_id: liveStep.task_id, step_id: liveStep.task_id },
                 {
                   successToast: '',
                   onResponse: (resp) => {
