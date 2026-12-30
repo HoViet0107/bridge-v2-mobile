@@ -921,7 +921,7 @@ const InteractionThreadView: React.FC<{
                       <img
                         src={item.previewUrl}
                         alt={item.fileName}
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-contain bg-[#F8FAFC]"
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-[9px] text-[#475569] px-1 text-center break-all">
@@ -1304,10 +1304,20 @@ const ChatMessageImageGrid: React.FC<{
             key={img.image_id}
             type="button"
             onClick={() => url && onPreview(url, img.file_name)}
-            className="relative aspect-square rounded-xl border border-[#CBD5E1] bg-[#F1F5F9] overflow-hidden flex items-center justify-center"
+            className={`relative ${
+              images.length === 1 ? 'max-h-[220px] min-h-[72px]' : 'aspect-square'
+            } rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] overflow-hidden flex items-center justify-center`}
           >
             {url ? (
-              <img src={url} alt={img.file_name} className="w-full h-full object-cover" />
+              <img
+                src={url}
+                alt={img.file_name}
+                className={
+                  images.length === 1
+                    ? 'w-full max-h-[220px] h-auto object-contain'
+                    : 'w-full h-full object-contain'
+                }
+              />
             ) : (
               <Loader2 className="w-4 h-4 text-[#64748B] animate-spin" />
             )}
